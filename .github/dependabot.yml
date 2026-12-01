@@ -1,0 +1,20 @@
+# Dependabot opens security updates only. Version-update pull requests are off
+# (limit 0) for both ecosystems; the weekly dependency report
+# (workflows/outdated-report.yml) lists every other update.
+#
+# Security updates are a repository setting, not this file, and the limit
+# does not apply to them. The entries stay so the policy is written down where
+# someone would turn version updates back on.
+version: 2
+updates:
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 0
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 0

@@ -1,0 +1,34 @@
+{
+  "name": "@andamio/issuer-server",
+  "version": "0.0.0",
+  "description": "Server side of the Andamio Issuer SDK: a typed Issuer API client and the sign-in, account and transaction flows. Holds the API key; never runs in a browser.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "src",
+    "!src/**/*.test.ts"
+  ],
+  "sideEffects": false,
+  "engines": {
+    "node": ">=24"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Andamio-Platform/issuer-sdk-typescript.git",
+    "directory": "packages/issuer-server"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json"
+  }
+}

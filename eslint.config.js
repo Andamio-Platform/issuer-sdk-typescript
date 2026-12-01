@@ -1,0 +1,27 @@
+import js from "@eslint/js";
+import globals from "globals";
+import tseslint from "typescript-eslint";
+
+export default tseslint.config(
+  { ignores: ["**/dist/", "**/node_modules/", "coverage/"] },
+  js.configs.recommended,
+  tseslint.configs.recommended,
+  {
+    rules: {
+      "no-empty": ["error", { allowEmptyCatch: false }],
+      "@typescript-eslint/no-unused-vars": [
+        "error",
+        { argsIgnorePattern: "^_", caughtErrorsIgnorePattern: "^_" },
+      ],
+    },
+  },
+  // Node: the server package, the CI scripts and the tool configs.
+  {
+    files: ["packages/issuer-server/**", "scripts/**", "*.{js,ts}"],
+    languageOptions: { globals: globals.node },
+  },
+  {
+    files: ["packages/issuer-browser/**"],
+    languageOptions: { globals: globals.browser },
+  },
+);
