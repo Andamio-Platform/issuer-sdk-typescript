@@ -1,7 +1,11 @@
 // Packs both packages the way `npm publish` would, installs the tarballs into
 // a fresh project and imports them, from Node and from TypeScript. Catches a
-// broken `exports` map, a file left out of `files`, or types that don't
-// resolve for a consumer. Run after `npm run build`.
+// broken `exports` map, a file left out of `files`, a tarball without the
+// license text, or types that don't resolve for a consumer. Run after
+// `npm run build`.
+//
+// npm only packs a LICENSE from the package's own directory, so each package
+// keeps a copy of the root LICENSE.
 //
 // Usage: node scripts/ci/pack-check.mjs
 import { execFileSync } from "node:child_process";
@@ -28,6 +32,9 @@ try {
         join(root, "packages", name),
       ),
     );
+    if (!packed.files.some((f) => f.path === "LICENSE")) {
+      throw new Error(`${packed.name}: no LICENSE in the tarball`);
+    }
     console.log(
       `packed ${packed.name}@${packed.version}: ${packed.files.length} files`,
     );

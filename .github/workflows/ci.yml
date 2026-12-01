@@ -17,14 +17,19 @@ permissions:
 jobs:
   test:
     # The oldest Node the packages support (engines) and the newest release
-    # line, named by number: setup-node's "current" also picks Node's alpha
-    # builds. Raise the second entry when a new major is released.
-    name: Test (Node ${{ matrix.node }})
+    # line, by number: setup-node's "current" also picks Node's alpha builds.
+    # Jobs are named by role, so a required check keeps its name when a new
+    # major is released and the version here is raised.
+    name: Test (${{ matrix.role }} Node)
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        node: ["24", "26"]
+        include:
+          - role: oldest
+            node: "24"
+          - role: newest
+            node: "26"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
