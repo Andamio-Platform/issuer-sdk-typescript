@@ -43,7 +43,7 @@ export type QueryValue = string | number | boolean | undefined;
 
 export interface ApiRequest {
   method: "GET" | "POST";
-  /** Path below `BASE_PATH`, built with {@link path}. */
+  /** Path below `BASE_PATH`, its parameters already encoded. */
   path: string;
   query?: Readonly<Record<string, QueryValue>> | undefined;
   body?: unknown;
@@ -60,32 +60,6 @@ export interface ApiResponse<T> {
 
 /** `T` is the operation's `ResponseBody` route type from the generated contract. */
 export type Transport = <T>(request: ApiRequest) => Promise<ApiResponse<T>>;
-
-/**
- * Builds an operation path, encoding each interpolated path parameter. An
- * empty, `.` or `..` parameter throws: the URL parser would resolve it to a
- * different route.
- */
-export function path(
-  strings: TemplateStringsArray,
-  ...params: string[]
-): string {
-  return strings.reduce((out, part, i) => {
-    if (i >= params.length) return out + part;
-    const param = params[i] ?? "";
-    if (param === "" || param === "." || param === "..") {
-      throw new TypeError(
-        `path parameter ${i + 1} must not be empty, "." or ".."`,
-      );
-    }
-    try {
-      return out + part + encodeURIComponent(param);
-    } catch {
-      // URIError: a lone surrogate, e.g. an emoji cut in half.
-      throw new TypeError(`path parameter ${i + 1} is not well-formed Unicode`);
-    }
-  }, "");
-}
 
 export function createTransport(options: TransportOptions): Transport {
   // Visible ASCII only: fetch rejects control characters in a header value

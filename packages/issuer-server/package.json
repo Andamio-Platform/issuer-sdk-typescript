@@ -7,6 +7,7 @@
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
+      "browser": "./dist/browser.js",
       "default": "./dist/index.js"
     }
   },
@@ -15,7 +16,9 @@
     "src",
     "!src/**/*.test.ts"
   ],
-  "sideEffects": false,
+  "sideEffects": [
+    "./dist/browser.js"
+  ],
   "engines": {
     "node": ">=24"
   },

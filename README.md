@@ -24,6 +24,9 @@ npm run format:check
 npm run format       # apply Prettier formatting
 ```
 
+Client naming and signature rules, and the steps for a new API operation, are
+in [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## Releasing
 
 Each package is versioned and released on its own. Bump the version in the

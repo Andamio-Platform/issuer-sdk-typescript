@@ -8,7 +8,7 @@ import {
   IssuerError,
   IssuerResponseError,
 } from "./errors.js";
-import { BASE_PATH, createTransport, path, type FetchLike } from "./request.js";
+import { BASE_PATH, createTransport, type FetchLike } from "./request.js";
 
 const BASE = "https://gateway.example";
 
@@ -64,18 +64,6 @@ describe("BASE_PATH", () => {
       ),
     ) as { basePath: string };
     expect(BASE_PATH).toBe(contract.basePath);
-  });
-});
-
-describe("path", () => {
-  it("encodes each path parameter", () => {
-    expect(path`/accounts/${"a b/c"}/courses`).toBe(
-      "/accounts/a%20b%2Fc/courses",
-    );
-  });
-
-  it.each(["", ".", "..", "\uD83D"])("rejects the parameter %j", (param) => {
-    expect(() => path`/accounts/${param}/courses`).toThrow(TypeError);
   });
 });
 
