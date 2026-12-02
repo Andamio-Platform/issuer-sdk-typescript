@@ -109,10 +109,10 @@ describe("createTransport", () => {
     const { fetch, calls } = stub(() => json(200, {}));
     await createTransport({
       apiKey: "k",
-      baseUrl: "http://andamio-api:8080",
+      baseUrl: "http://gateway.internal:8080",
       fetch,
     })({ method: "GET", path: "/config" });
-    expect(calls[0]?.url).toBe("http://andamio-api:8080/issuer/v1/config");
+    expect(calls[0]?.url).toBe("http://gateway.internal:8080/issuer/v1/config");
   });
 
   it.each([`${BASE}/issuer/v1`, `${BASE}/issuer/v1/`])(
