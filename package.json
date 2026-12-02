@@ -11,7 +11,7 @@
   },
   "scripts": {
     "generate": "node scripts/generate-contract.mjs",
-    "check:generated": "npm run generate && git diff --exit-code -- packages/issuer-server/src/generated",
+    "check:generated": "npm run generate && git status --porcelain -- packages/issuer-server/src/generated | (! grep .)",
     "build": "npm run build --workspaces",
     "typecheck": "npm run typecheck --workspaces",
     "test": "vitest run",

@@ -1,37 +1,49 @@
 // Generates the contract types of @andamio/issuer-server from
 // contract/issuer_swagger.json. Run with `npm run generate`; CI runs it too
-// and fails when the committed file differs.
-import { execFileSync } from "node:child_process";
+// and fails when the output differs from the committed files.
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+
+import { generateApi } from "swagger-typescript-api";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const outDir = join(root, "packages/issuer-server/src/generated");
 const outFile = "contract.ts";
 
-execFileSync(
-  join(root, "node_modules/.bin/swagger-typescript-api"),
-  [
-    "generate",
-    "--path",
-    join(root, "contract/issuer_swagger.json"),
-    "--output",
-    outDir,
-    "--name",
-    outFile,
-    // Types only: the client is hand-written.
-    "--no-client",
-    // One named type per operation for its parameters, request body,
-    // response body and error body.
-    "--extract-request-params",
-    "--extract-request-body",
-    "--extract-response-body",
-    "--extract-response-error",
-    "--silent",
-  ],
-  { stdio: "inherit" },
-);
+await generateApi({
+  input: join(root, "contract/issuer_swagger.json"),
+  output: outDir,
+  fileName: outFile,
+  // Types only: the client is hand-written.
+  generateClient: false,
+  // One namespace per operation: RequestParams (path), RequestQuery,
+  // RequestBody and ResponseBody.
+  generateRouteTypes: true,
+  extractRequestBody: true,
+  extractResponseBody: true,
+  silent: true,
+  // A named enum definition renders as a union, never a TS enum: the hook
+  // below would make an invalid enum member.
+  enumStyle: "union",
+  hooks: {
+    // A response enum stays open, `"a" | "b" | (string & {})`: the API can add
+    // a value in a minor release, and an integrator's exhaustive switch must
+    // not break on it. Swagger 2 parameters carry `in`, so parameter enums
+    // stay closed. Every other enum is widened: a request-body enum would be
+    // too, and the contract has none yet.
+    onParseSchema(original, parsed) {
+      if (original?.enum && !original.in && parsed.schemaType === "enum") {
+        parsed.content.push({
+          key: "Other",
+          type: "string",
+          value: "(string & {})",
+        });
+      }
+      return parsed;
+    },
+  },
+});
 
 // The generator marks its output `// @ts-nocheck`, which would turn a broken
 // type reference into a silent `any`. The file is type-checked like the rest.

@@ -29,7 +29,7 @@ export interface AccountActivityItem {
    */
   credential_hashes?: string[];
   /** Decision is the assessment outcome, set only on evidence_approve events. */
-  decision?: "accept" | "refuse";
+  decision?: "accept" | "refuse" | (string & {});
   /** Kind determines which other fields on this object are populated. */
   kind?:
     | "course_create"
@@ -42,7 +42,8 @@ export interface AccountActivityItem {
     | "enrollment"
     | "credential_update"
     | "assignment_switch"
-    | "assignment_leave";
+    | "assignment_leave"
+    | (string & {});
   /** Slot is the on-chain slot the event was recorded at. */
   slot?: number;
   /**
@@ -90,7 +91,7 @@ export interface AccountCourseItem {
    * who has since claimed a credential — they move to
    * /accounts/{alias}/credentials.
    */
-  relationship?: "owned" | "teaching" | "enrolled";
+  relationship?: "owned" | "teaching" | "enrolled" | (string & {});
   /**
    * Since marks a different event depending on relationship: course
    * creation (owned), teacher-add (teaching), or enrolment (enrolled).
@@ -164,7 +165,7 @@ export interface AccountReviewItem {
    * or switched away from it. A decision outlives a later end, so a refused
    * submission stays rejected.
    */
-  status?: "pending" | "accepted" | "rejected" | "ended";
+  status?: "pending" | "accepted" | "rejected" | "ended" | (string & {});
   /** When the latest submission or update was made. On `GET /accounts/{alias}/submissions`, `submitted_at` stays the original. */
   submitted_at?: string;
   /** The transaction hash of the latest submission or update. */
@@ -193,7 +194,7 @@ export interface AccountSubmissionItem {
    * or switched away from it. A decision outlives a later end, so a refused
    * submission stays rejected.
    */
-  status?: "pending" | "accepted" | "rejected" | "ended";
+  status?: "pending" | "accepted" | "rejected" | "ended" | (string & {});
   /** SubmittedAt is the original submission timestamp. */
   submitted_at?: string;
   /** The transaction hash of the latest submission or update. */
@@ -620,314 +621,645 @@ export interface UpdateEvidenceRequest {
 
 export type IssuerV1AccountsCreateData = SubmittedTxResponse;
 
-export type IssuerV1AccountsCreateError = IssuerErrorEnvelope;
-
-export interface IssuerV1ListAccountActivityParams {
-  /**
-   * Lens: admin, teacher, learner, all
-   * @default "all"
-   */
-  role?: string;
-  /** Filter to one course */
-  course_id?: string;
-  /** Keyset cursor from a prior next_cursor */
-  cursor?: string;
-  /** Items per page (max 100) */
-  limit?: number;
-  /** Account alias to query */
-  alias: string;
-}
-
 export type IssuerV1ListAccountActivityData = AccountActivityResponse;
-
-export type IssuerV1ListAccountActivityError = IssuerErrorEnvelope;
-
-export interface IssuerV1CheckAliasAvailabilityParams {
-  /** Access Token Alias */
-  alias: string;
-}
 
 export type IssuerV1CheckAliasAvailabilityData = AliasAvailabilityEnvelope;
 
-export type IssuerV1CheckAliasAvailabilityError = IssuerErrorEnvelope;
-
-export interface IssuerV1ListAccountCoursesParams {
-  /** Filter by relationship */
-  relationship?: "owned" | "teaching" | "enrolled";
-  /**
-   * Page number
-   * @default 1
-   */
-  page?: number;
-  /**
-   * Items per page (max 100)
-   * @default 25
-   */
-  limit?: number;
-  /** Account alias to query */
-  alias: string;
-}
-
 export type IssuerV1ListAccountCoursesData = AccountCoursesResponse;
-
-export type IssuerV1ListAccountCoursesError = IssuerErrorEnvelope;
-
-export interface IssuerV1ListAccountCredentialsParams {
-  /**
-   * Page number
-   * @default 1
-   */
-  page?: number;
-  /**
-   * Items per page (max 100)
-   * @default 25
-   */
-  limit?: number;
-  /** Account alias to query */
-  alias: string;
-}
 
 export type IssuerV1ListAccountCredentialsData = AccountCredentialsResponse;
 
-export type IssuerV1ListAccountCredentialsError = IssuerErrorEnvelope;
-
-export interface IssuerV1ListAccountReviewsParams {
-  /** Filter by submission status. Omit to receive all four, including ended. */
-  status?: "pending" | "accepted" | "rejected" | "ended";
-  /** Filter to one course */
-  course_id?: string;
-  /**
-   * Page number
-   * @default 1
-   */
-  page?: number;
-  /**
-   * Items per page (max 100)
-   * @default 25
-   */
-  limit?: number;
-  /** Account alias to query */
-  alias: string;
-}
-
 export type IssuerV1ListAccountReviewsData = AccountReviewsResponse;
-
-export type IssuerV1ListAccountReviewsError = IssuerErrorEnvelope;
-
-export interface IssuerV1ListAccountSubmissionsParams {
-  /** Filter by submission status. Omit to receive all four, including ended. */
-  status?: "pending" | "accepted" | "rejected" | "ended";
-  /**
-   * Page number
-   * @default 1
-   */
-  page?: number;
-  /**
-   * Items per page (max 100)
-   * @default 25
-   */
-  limit?: number;
-  /** Account alias to query */
-  alias: string;
-}
 
 export type IssuerV1ListAccountSubmissionsData = AccountSubmissionsResponse;
 
-export type IssuerV1ListAccountSubmissionsError = IssuerErrorEnvelope;
-
-export interface IssuerV1AccountsGetParams {
-  /** Cardano address to query. */
-  address: string;
-}
-
 export type IssuerV1AccountsGetData = GetAccountsEnvelope;
-
-export type IssuerV1AccountsGetError = IssuerErrorEnvelope;
 
 export type IssuerV1ConfigGetData = LoginConfigEnvelope;
 
-export type IssuerV1ConfigGetError = IssuerErrorEnvelope;
-
-export interface IssuerV1ListCoursesParams {
-  /**
-   * Page number
-   * @default 1
-   */
-  page?: number;
-  /**
-   * Items per page (max 100)
-   * @default 25
-   */
-  limit?: number;
-}
-
 export type IssuerV1ListCoursesData = CoursesListResponse;
-
-export type IssuerV1ListCoursesError = IssuerErrorEnvelope;
 
 export type IssuerV1CoursesCreateData = UnsignedTxResponseWithCourseId;
 
-export type IssuerV1CoursesCreateError = IssuerErrorEnvelope;
-
-export interface IssuerV1GetCourseParams {
-  /** Course ID */
-  courseId: string;
-}
-
 export type IssuerV1GetCourseData = CourseDetailResponse;
-
-export type IssuerV1GetCourseError = IssuerErrorEnvelope;
-
-export interface IssuerV1CredentialsClaimParams {
-  /** Course identifier. */
-  courseId: string;
-}
 
 export type IssuerV1CredentialsClaimData = UnsignedTxResponse;
 
-export type IssuerV1CredentialsClaimError = IssuerErrorEnvelope;
-
-export interface IssuerV1CredentialsCreateParams {
-  /** Course identifier. */
-  courseId: string;
-}
-
 export type IssuerV1CredentialsCreateData = CreateCredentialsResponse;
 
-export type IssuerV1CredentialsCreateError = IssuerErrorEnvelope;
-
-export interface IssuerV1EvidenceApproveParams {
-  /** Course identifier. */
-  courseId: string;
-}
-
 export type IssuerV1EvidenceApproveData = UnsignedTxResponse;
-
-export type IssuerV1EvidenceApproveError = IssuerErrorEnvelope;
-
-export interface IssuerV1ListCourseCredentialIssuancesParams {
-  /**
-   * Page number
-   * @default 1
-   */
-  page?: number;
-  /**
-   * Items per page, max 100
-   * @default 25
-   */
-  limit?: number;
-  /** Filter to claimed or unclaimed rows */
-  claimed?: boolean;
-  /** Course ID */
-  courseId: string;
-}
 
 export type IssuerV1ListCourseCredentialIssuancesData =
   CredentialIssuancesListResponse;
 
-export type IssuerV1ListCourseCredentialIssuancesError = IssuerErrorEnvelope;
-
-export interface IssuerV1CredentialsRemoveParams {
-  /** Course identifier. */
-  courseId: string;
-}
-
 export type IssuerV1CredentialsRemoveData = UnsignedTxResponse;
-
-export type IssuerV1CredentialsRemoveError = IssuerErrorEnvelope;
-
-export interface IssuerV1EvidenceSubmitParams {
-  /** Course identifier. */
-  courseId: string;
-  /** Credential hash, scoped to this course: 64 hex characters (0-9, a-f, A-F). See info.description for the full definition. */
-  credentialHash: string;
-}
 
 export type IssuerV1EvidenceSubmitData = UnsignedTxResponse;
 
-export type IssuerV1EvidenceSubmitError = IssuerErrorEnvelope;
-
-export interface IssuerV1EvidenceUpdateParams {
-  /** Course identifier. */
-  courseId: string;
-  /** Not checked. The update applies to the learner's open submission in this course, whichever credential it is for. */
-  credentialHash: string;
-}
-
 export type IssuerV1EvidenceUpdateData = UnsignedTxResponse;
-
-export type IssuerV1EvidenceUpdateError = IssuerErrorEnvelope;
-
-export interface IssuerV1ListCourseLearnersParams {
-  /**
-   * Page number
-   * @default 1
-   */
-  page?: number;
-  /**
-   * Items per page (max 100)
-   * @default 25
-   */
-  limit?: number;
-  /** Course ID */
-  courseId: string;
-}
 
 export type IssuerV1ListCourseLearnersData = CourseLearnersResponse;
 
-export type IssuerV1ListCourseLearnersError = IssuerErrorEnvelope;
-
-export interface IssuerV1ListCourseTeacherStatsParams {
-  /**
-   * Page number
-   * @default 1
-   */
-  page?: number;
-  /**
-   * Items per page (max 100)
-   * @default 25
-   */
-  limit?: number;
-  /** Course ID */
-  courseId: string;
-}
-
 export type IssuerV1ListCourseTeacherStatsData = CourseTeacherStatsResponse;
-
-export type IssuerV1ListCourseTeacherStatsError = IssuerErrorEnvelope;
-
-export interface IssuerV1ListCourseTeachersParams {
-  /**
-   * Page number
-   * @default 1
-   */
-  page?: number;
-  /**
-   * Items per page (max 100)
-   * @default 25
-   */
-  limit?: number;
-  /** Course ID */
-  courseId: string;
-}
 
 export type IssuerV1ListCourseTeachersData = CourseTeachersResponse;
 
-export type IssuerV1ListCourseTeachersError = IssuerErrorEnvelope;
-
-export interface IssuerV1CoursesTeachersParams {
-  /** Course identifier. */
-  courseId: string;
-}
-
 export type IssuerV1CoursesTeachersData = UnsignedTxResponse;
-
-export type IssuerV1CoursesTeachersError = IssuerErrorEnvelope;
 
 export type IssuerV1QuotaData = AccountQuotaResponseEnvelope;
 
-export type IssuerV1QuotaError = IssuerErrorEnvelope;
-
 export type IssuerV1SubmitData = SubmittedTxResponse;
 
-export type IssuerV1SubmitError = IssuerErrorEnvelope;
+export namespace Accounts {
+  /**
+   * @description Create an account for an end-user. Andamio builds, sponsors, and submits the transaction in a single call — the transaction hash is returned directly, with no signing or follow-up submit needed.
+   * @tags Issuer
+   * @name IssuerV1AccountsCreate
+   * @summary Create an account for an end-user (submitted by Andamio — returns a transaction hash, no signing step)
+   * @request POST:/accounts/create
+   * @secure
+   */
+  export namespace IssuerV1AccountsCreate {
+    export type RequestParams = {};
+    export type RequestQuery = {};
+    export type RequestBody = CreateAccountRequest;
+    export type RequestHeaders = {};
+    export type ResponseBody = IssuerV1AccountsCreateData;
+  }
+
+  /**
+   * @description An account's on-chain activity feed (cursor/keyset-paginated). Scoped to the calling key's allocated courses.
+   * @tags Issuer
+   * @name IssuerV1ListAccountActivity
+   * @summary List an account's activity
+   * @request GET:/accounts/{alias}/activity
+   * @secure
+   */
+  export namespace IssuerV1ListAccountActivity {
+    export type RequestParams = {
+      /** Account alias to query */
+      alias: string;
+    };
+    export type RequestQuery = {
+      /**
+       * Lens: admin, teacher, learner, all
+       * @default "all"
+       */
+      role?: string;
+      /** Filter to one course */
+      course_id?: string;
+      /** Keyset cursor from a prior next_cursor */
+      cursor?: string;
+      /** Items per page (max 100) */
+      limit?: number;
+    };
+    export type RequestBody = never;
+    export type RequestHeaders = {};
+    export type ResponseBody = IssuerV1ListAccountActivityData;
+  }
+
+  /**
+   * @description Checks whether an on-chain alias is available. Requires an enterprise API key; intended for client-side form validation when adding collaborators. Platform-global (not tenant-scoped) — exposes only identity existence, never enterprise data.
+   * @tags Issuer
+   * @name IssuerV1CheckAliasAvailability
+   * @summary Check alias availability
+   * @request GET:/accounts/{alias}/availability
+   * @secure
+   */
+  export namespace IssuerV1CheckAliasAvailability {
+    export type RequestParams = {
+      /** Access Token Alias */
+      alias: string;
+    };
+    export type RequestQuery = {};
+    export type RequestBody = never;
+    export type RequestHeaders = {};
+    export type ResponseBody = IssuerV1CheckAliasAvailabilityData;
+  }
+
+  /**
+   * @description An account's course relationships (owned, teaching, enrolled) with the ISO since-timestamp. Scoped to the calling key's allocated courses.
+   * @tags Issuer
+   * @name IssuerV1ListAccountCourses
+   * @summary List an account's courses
+   * @request GET:/accounts/{alias}/courses
+   * @secure
+   */
+  export namespace IssuerV1ListAccountCourses {
+    export type RequestParams = {
+      /** Account alias to query */
+      alias: string;
+    };
+    export type RequestQuery = {
+      /** Filter by relationship */
+      relationship?: "owned" | "teaching" | "enrolled";
+      /**
+       * Page number
+       * @default 1
+       */
+      page?: number;
+      /**
+       * Items per page (max 100)
+       * @default 25
+       */
+      limit?: number;
+    };
+    export type RequestBody = never;
+    export type RequestHeaders = {};
+    export type ResponseBody = IssuerV1ListAccountCoursesData;
+  }
+
+  /**
+   * @description An account's credentials currently held, with the ISO claimed-timestamp. Scoped to the calling key's allocated courses.
+   * @tags Issuer
+   * @name IssuerV1ListAccountCredentials
+   * @summary List an account's credentials
+   * @request GET:/accounts/{alias}/credentials
+   * @secure
+   */
+  export namespace IssuerV1ListAccountCredentials {
+    export type RequestParams = {
+      /** Account alias to query */
+      alias: string;
+    };
+    export type RequestQuery = {
+      /**
+       * Page number
+       * @default 1
+       */
+      page?: number;
+      /**
+       * Items per page (max 100)
+       * @default 25
+       */
+      limit?: number;
+    };
+    export type RequestBody = never;
+    export type RequestHeaders = {};
+    export type ResponseBody = IssuerV1ListAccountCredentialsData;
+  }
+
+  /**
+   * @description An account's submissions to assess, across the courses they teach. Scoped to the calling key's allocated courses.
+   * @tags Issuer
+   * @name IssuerV1ListAccountReviews
+   * @summary List an account's reviews
+   * @request GET:/accounts/{alias}/reviews
+   * @secure
+   */
+  export namespace IssuerV1ListAccountReviews {
+    export type RequestParams = {
+      /** Account alias to query */
+      alias: string;
+    };
+    export type RequestQuery = {
+      /** Filter by submission status. Omit to receive all four, including ended. */
+      status?: "pending" | "accepted" | "rejected" | "ended";
+      /** Filter to one course */
+      course_id?: string;
+      /**
+       * Page number
+       * @default 1
+       */
+      page?: number;
+      /**
+       * Items per page (max 100)
+       * @default 25
+       */
+      limit?: number;
+    };
+    export type RequestBody = never;
+    export type RequestHeaders = {};
+    export type ResponseBody = IssuerV1ListAccountReviewsData;
+  }
+
+  /**
+   * @description An account's assignment submissions; submitted_at is the original, updated_at the latest. Scoped to the calling key's allocated courses.
+   * @tags Issuer
+   * @name IssuerV1ListAccountSubmissions
+   * @summary List an account's submissions
+   * @request GET:/accounts/{alias}/submissions
+   * @secure
+   */
+  export namespace IssuerV1ListAccountSubmissions {
+    export type RequestParams = {
+      /** Account alias to query */
+      alias: string;
+    };
+    export type RequestQuery = {
+      /** Filter by submission status. Omit to receive all four, including ended. */
+      status?: "pending" | "accepted" | "rejected" | "ended";
+      /**
+       * Page number
+       * @default 1
+       */
+      page?: number;
+      /**
+       * Items per page (max 100)
+       * @default 25
+       */
+      limit?: number;
+    };
+    export type RequestBody = never;
+    export type RequestHeaders = {};
+    export type ResponseBody = IssuerV1ListAccountSubmissionsData;
+  }
+}
+
+export namespace Addresses {
+  /**
+   * @description Returns a deduplicated list of accounts (access tokens) held at the given Cardano address.
+   * @tags Issuer
+   * @name IssuerV1AccountsGet
+   * @summary Get accounts present at an address
+   * @request GET:/addresses/{address}/accounts
+   * @secure
+   */
+  export namespace IssuerV1AccountsGet {
+    export type RequestParams = {
+      /** Cardano address to query. */
+      address: string;
+    };
+    export type RequestQuery = {};
+    export type RequestBody = never;
+    export type RequestHeaders = {};
+    export type ResponseBody = IssuerV1AccountsGetData;
+  }
+}
+
+export namespace Config {
+  /**
+   * @description Returns the social login project ID for this environment and the Cardano network derived from the authenticated API key.
+   * @tags Issuer
+   * @name IssuerV1ConfigGet
+   * @summary Get issuer configuration
+   * @request GET:/config
+   * @secure
+   */
+  export namespace IssuerV1ConfigGet {
+    export type RequestParams = {};
+    export type RequestQuery = {};
+    export type RequestBody = never;
+    export type RequestHeaders = {};
+    export type ResponseBody = IssuerV1ConfigGetData;
+  }
+}
+
+export namespace Courses {
+  /**
+   * @description Paginated list of on-chain courses with their creation facts.
+   * @tags Issuer
+   * @name IssuerV1ListCourses
+   * @summary List courses
+   * @request GET:/courses
+   * @secure
+   */
+  export namespace IssuerV1ListCourses {
+    export type RequestParams = {};
+    export type RequestQuery = {
+      /**
+       * Page number
+       * @default 1
+       */
+      page?: number;
+      /**
+       * Items per page (max 100)
+       * @default 25
+       */
+      limit?: number;
+    };
+    export type RequestBody = never;
+    export type RequestHeaders = {};
+    export type ResponseBody = IssuerV1ListCoursesData;
+  }
+
+  /**
+   * @description Create a new course. Returns a transaction to sign and submit via POST /issuer/v1/submit, plus the new course_id.
+   * @tags Issuer
+   * @name IssuerV1CoursesCreate
+   * @summary Create a course
+   * @request POST:/courses/create
+   * @secure
+   */
+  export namespace IssuerV1CoursesCreate {
+    export type RequestParams = {};
+    export type RequestQuery = {};
+    export type RequestBody = CreateCourseRequest;
+    export type RequestHeaders = {};
+    export type ResponseBody = IssuerV1CoursesCreateData;
+  }
+
+  /**
+   * @description A single course's creation facts plus the credentials it defines.
+   * @tags Issuer
+   * @name IssuerV1GetCourse
+   * @summary Course detail
+   * @request GET:/courses/{course_id}
+   * @secure
+   */
+  export namespace IssuerV1GetCourse {
+    export type RequestParams = {
+      /** Course ID */
+      courseId: string;
+    };
+    export type RequestQuery = {};
+    export type RequestBody = never;
+    export type RequestHeaders = {};
+    export type ResponseBody = IssuerV1GetCourseData;
+  }
+
+  /**
+   * @description Claim a learner's earned course credentials (claiming also unenrolls the learner). Returns a transaction to sign and submit via POST /issuer/v1/submit.
+   * @tags Issuer
+   * @name IssuerV1CredentialsClaim
+   * @summary Claim earned course credentials
+   * @request POST:/courses/{course_id}/credentials/claim
+   * @secure
+   */
+  export namespace IssuerV1CredentialsClaim {
+    export type RequestParams = {
+      /** Course identifier. */
+      courseId: string;
+    };
+    export type RequestQuery = {};
+    export type RequestBody = ClaimCredentialRequest;
+    export type RequestHeaders = {};
+    export type ResponseBody = IssuerV1CredentialsClaimData;
+  }
+
+  /**
+   * @description Issue course credentials. Returns a transaction to sign and submit via POST /issuer/v1/submit.
+   * @tags Issuer
+   * @name IssuerV1CredentialsCreate
+   * @summary Create course credentials
+   * @request POST:/courses/{course_id}/credentials/create
+   * @secure
+   */
+  export namespace IssuerV1CredentialsCreate {
+    export type RequestParams = {
+      /** Course identifier. */
+      courseId: string;
+    };
+    export type RequestQuery = {};
+    export type RequestBody = CreateCredentialsRequest;
+    export type RequestHeaders = {};
+    export type ResponseBody = IssuerV1CredentialsCreateData;
+  }
+
+  /**
+   * @description Accept learners' evidence (course-scoped batch). Accept-only, all-or-nothing: if any learner in `approvals` has no open submission, the whole batch fails and no learner is accepted. Returns a transaction to sign and submit via POST /issuer/v1/submit.
+   * @tags Issuer
+   * @name IssuerV1EvidenceApprove
+   * @summary Approve evidence (accept-only, course-scoped batch, atomic all-or-nothing)
+   * @request POST:/courses/{course_id}/credentials/evidence/approve
+   * @secure
+   */
+  export namespace IssuerV1EvidenceApprove {
+    export type RequestParams = {
+      /** Course identifier. */
+      courseId: string;
+    };
+    export type RequestQuery = {};
+    export type RequestBody = ApproveEvidenceRequest;
+    export type RequestHeaders = {};
+    export type ResponseBody = IssuerV1EvidenceApproveData;
+  }
+
+  /**
+   * @description Paginated list of (alias, credential_hash) pairs approved for issuance, with approval and optional claim facts.
+   * @tags Issuer
+   * @name IssuerV1ListCourseCredentialIssuances
+   * @summary List credential issuances
+   * @request GET:/courses/{course_id}/credentials/issuances
+   * @secure
+   */
+  export namespace IssuerV1ListCourseCredentialIssuances {
+    export type RequestParams = {
+      /** Course ID */
+      courseId: string;
+    };
+    export type RequestQuery = {
+      /**
+       * Page number
+       * @default 1
+       */
+      page?: number;
+      /**
+       * Items per page, max 100
+       * @default 25
+       */
+      limit?: number;
+      /** Filter to claimed or unclaimed rows */
+      claimed?: boolean;
+    };
+    export type RequestBody = never;
+    export type RequestHeaders = {};
+    export type ResponseBody = IssuerV1ListCourseCredentialIssuancesData;
+  }
+
+  /**
+   * @description Remove course credentials. Returns a transaction to sign and submit via POST /issuer/v1/submit.
+   * @tags Issuer
+   * @name IssuerV1CredentialsRemove
+   * @summary Remove course credentials
+   * @request POST:/courses/{course_id}/credentials/remove
+   * @secure
+   */
+  export namespace IssuerV1CredentialsRemove {
+    export type RequestParams = {
+      /** Course identifier. */
+      courseId: string;
+    };
+    export type RequestQuery = {};
+    export type RequestBody = RemoveCredentialsRequest;
+    export type RequestHeaders = {};
+    export type ResponseBody = IssuerV1CredentialsRemoveData;
+  }
+
+  /**
+   * @description Commit a learner's evidence for a credential. Returns a transaction to sign and submit via POST /issuer/v1/submit.
+   * @tags Issuer
+   * @name IssuerV1EvidenceSubmit
+   * @summary Submit evidence
+   * @request POST:/courses/{course_id}/credentials/{credential_hash}/evidence/submit
+   * @secure
+   */
+  export namespace IssuerV1EvidenceSubmit {
+    export type RequestParams = {
+      /** Course identifier. */
+      courseId: string;
+      /** Credential hash, scoped to this course: 64 hex characters (0-9, a-f, A-F). See info.description for the full definition. */
+      credentialHash: string;
+    };
+    export type RequestQuery = {};
+    export type RequestBody = SubmitEvidenceRequest;
+    export type RequestHeaders = {};
+    export type ResponseBody = IssuerV1EvidenceSubmitData;
+  }
+
+  /**
+   * @description Update a learner's submitted evidence. Returns a transaction to sign and submit via POST /issuer/v1/submit.
+   * @tags Issuer
+   * @name IssuerV1EvidenceUpdate
+   * @summary Update evidence
+   * @request POST:/courses/{course_id}/credentials/{credential_hash}/evidence/update
+   * @secure
+   */
+  export namespace IssuerV1EvidenceUpdate {
+    export type RequestParams = {
+      /** Course identifier. */
+      courseId: string;
+      /** Not checked. The update applies to the learner's open submission in this course, whichever credential it is for. */
+      credentialHash: string;
+    };
+    export type RequestQuery = {};
+    export type RequestBody = UpdateEvidenceRequest;
+    export type RequestHeaders = {};
+    export type ResponseBody = IssuerV1EvidenceUpdateData;
+  }
+
+  /**
+   * @description Enrolled learners of a course. Excludes learners who have since claimed a credential — they move to the course's credentials/issuances list.
+   * @tags Issuer
+   * @name IssuerV1ListCourseLearners
+   * @summary List course learners
+   * @request GET:/courses/{course_id}/learners
+   * @secure
+   */
+  export namespace IssuerV1ListCourseLearners {
+    export type RequestParams = {
+      /** Course ID */
+      courseId: string;
+    };
+    export type RequestQuery = {
+      /**
+       * Page number
+       * @default 1
+       */
+      page?: number;
+      /**
+       * Items per page (max 100)
+       * @default 25
+       */
+      limit?: number;
+    };
+    export type RequestBody = never;
+    export type RequestHeaders = {};
+    export type ResponseBody = IssuerV1ListCourseLearnersData;
+  }
+
+  /**
+   * @description Per-teacher activity stats for a course.
+   * @tags Issuer
+   * @name IssuerV1ListCourseTeacherStats
+   * @summary List course teacher stats
+   * @request GET:/courses/{course_id}/stats/teachers
+   * @secure
+   */
+  export namespace IssuerV1ListCourseTeacherStats {
+    export type RequestParams = {
+      /** Course ID */
+      courseId: string;
+    };
+    export type RequestQuery = {
+      /**
+       * Page number
+       * @default 1
+       */
+      page?: number;
+      /**
+       * Items per page (max 100)
+       * @default 25
+       */
+      limit?: number;
+    };
+    export type RequestBody = never;
+    export type RequestHeaders = {};
+    export type ResponseBody = IssuerV1ListCourseTeacherStatsData;
+  }
+
+  /**
+   * @description Current teachers of a course.
+   * @tags Issuer
+   * @name IssuerV1ListCourseTeachers
+   * @summary List course teachers
+   * @request GET:/courses/{course_id}/teachers
+   * @secure
+   */
+  export namespace IssuerV1ListCourseTeachers {
+    export type RequestParams = {
+      /** Course ID */
+      courseId: string;
+    };
+    export type RequestQuery = {
+      /**
+       * Page number
+       * @default 1
+       */
+      page?: number;
+      /**
+       * Items per page (max 100)
+       * @default 25
+       */
+      limit?: number;
+    };
+    export type RequestBody = never;
+    export type RequestHeaders = {};
+    export type ResponseBody = IssuerV1ListCourseTeachersData;
+  }
+
+  /**
+   * @description Add or remove teachers on a course. Returns a transaction to sign and submit via POST /issuer/v1/submit.
+   * @tags Issuer
+   * @name IssuerV1CoursesTeachers
+   * @summary Add or remove course teachers
+   * @request POST:/courses/{course_id}/teachers
+   * @secure
+   */
+  export namespace IssuerV1CoursesTeachers {
+    export type RequestParams = {
+      /** Course identifier. */
+      courseId: string;
+    };
+    export type RequestQuery = {};
+    export type RequestBody = ManageTeachersRequest;
+    export type RequestHeaders = {};
+    export type ResponseBody = IssuerV1CoursesTeachersData;
+  }
+}
+
+export namespace Quota {
+  /**
+   * @description Report the calling account's remaining sponsorship quota per allocation scope. Read-only; any key under the account may call it. Never returns 402 for quota exhaustion — the one exception is a disabled account.
+   * @tags Issuer
+   * @name IssuerV1Quota
+   * @summary Read account sponsorship quota
+   * @request GET:/quota
+   * @secure
+   */
+  export namespace IssuerV1Quota {
+    export type RequestParams = {};
+    export type RequestQuery = {};
+    export type RequestBody = never;
+    export type RequestHeaders = {};
+    export type ResponseBody = IssuerV1QuotaData;
+  }
+}
+
+export namespace Submit {
+  /**
+   * @description Submit your signed transaction; Andamio's sponsorship is combined automatically. Valid only for transactions built through an Enterprise Issuer endpoint.
+   * @tags Issuer
+   * @name IssuerV1Submit
+   * @summary Submit a sponsored transaction
+   * @request POST:/submit
+   * @secure
+   */
+  export namespace IssuerV1Submit {
+    export type RequestParams = {};
+    export type RequestQuery = {};
+    export type RequestBody = SubmitRequest;
+    export type RequestHeaders = {};
+    export type ResponseBody = IssuerV1SubmitData;
+  }
+}
