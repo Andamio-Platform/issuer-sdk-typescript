@@ -62,13 +62,13 @@ export interface ApiResponse<T> {
 export type Transport = <T>(request: ApiRequest) => Promise<ApiResponse<T>>;
 
 export function createTransport(options: TransportOptions): Transport {
+  // Read once: a key changed on the caller's object later is never sent
+  // unchecked.
+  const { apiKey } = options;
   // Visible ASCII only: fetch rejects control characters in a header value
   // with an error that quotes the value.
   // The typeof check comes first: RegExp.test turns undefined into "undefined".
-  if (
-    typeof options.apiKey !== "string" ||
-    !/^[\x21-\x7E]+$/.test(options.apiKey)
-  ) {
+  if (typeof apiKey !== "string" || !/^[\x21-\x7E]+$/.test(apiKey)) {
     throw new TypeError(
       "apiKey is required and must be visible ASCII characters",
     );
@@ -81,7 +81,7 @@ export function createTransport(options: TransportOptions): Transport {
     const operation = `${req.method} ${BASE_PATH}${req.path}`;
     const url = origin + BASE_PATH + req.path + queryString(req.query);
     const headers: Record<string, string> = {
-      "X-API-Key": options.apiKey,
+      "X-API-Key": apiKey,
       Accept: "application/json",
     };
     // A followed redirect would send the API key to wherever it points.

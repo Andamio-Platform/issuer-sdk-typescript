@@ -360,6 +360,47 @@ describe("all()", () => {
     expect(calls).toHaveLength(1);
   });
 
+  it("stops when the last page is exactly full", async () => {
+    const { issuer, calls } = api(
+      page(1, ["a", "b"], 4),
+      page(2, ["c", "d"], 4),
+    );
+    const seen: unknown[] = [];
+    for await (const learner of issuer.courses.learners.all({
+      course_id: "c1",
+      limit: 2,
+    })) {
+      seen.push(learner);
+    }
+    expect(seen).toHaveLength(4);
+    expect(calls).toHaveLength(2);
+  });
+
+  it("follows the page size the answer names, not the limit asked for", async () => {
+    const { issuer, calls } = api(page(1, ["a", "b"], 3), page(2, ["c"], 3));
+    const seen: unknown[] = [];
+    for await (const learner of issuer.courses.learners.all({
+      course_id: "c1",
+      limit: 500,
+    })) {
+      seen.push(learner);
+    }
+    expect(seen).toHaveLength(3);
+    expect(calls).toHaveLength(2);
+  });
+
+  it("passes the options to every page request", async () => {
+    const { issuer, calls } = api(page(1, ["a", "b"], 3), page(2, ["c"], 3));
+    const signal = new AbortController().signal;
+    for await (const learner of issuer.courses.learners.all(
+      { course_id: "c1" },
+      { signal },
+    )) {
+      void learner;
+    }
+    expect(calls.map((c) => c.init.signal)).toEqual([signal, signal]);
+  });
+
   it("types the items as the list's item type", () => {
     expectTypeOf<
       ReturnType<Issuer["courses"]["issuances"]["all"]>
@@ -503,15 +544,56 @@ describe("builds", () => {
     expect(build.pending.learners).toEqual(["lu"]);
   });
 
-  it("throws IssuerResponseError when a course create answer names no course_id", async () => {
+  it("writes credential hashes in lowercase, as the chain does", async () => {
     const { issuer } = api({
-      body: { unsigned_tx: "84a4" },
-      headers: { "X-Request-Id": "req-9" },
+      body: { unsigned_tx: "84a4", credential_hashes: ["AB12"] },
     });
-    const error = await issuer.build
-      .createCourse({ alias: "ana", teachers: [] })
-      .catch((e: unknown) => e);
-    expect(error).toBeInstanceOf(IssuerResponseError);
-    expect(error).toMatchObject({ status: 200, requestId: "req-9" });
+    const created = await issuer.build.createCredentials({
+      course_id: "c1",
+      alias: "ana",
+      credentials_to_add: [{}],
+    });
+    const removed = await issuer.build.removeCredentials({
+      course_id: "c1",
+      alias: "ana",
+      credentials_to_remove: ["CD34"],
+    });
+    const submitted = await issuer.build.submitEvidence({
+      course_id: "c1",
+      credential_hash: "EF56",
+      alias: "ana",
+      evidence_info: "e",
+    });
+    expect(created.pending.credential_hashes).toEqual(["ab12"]);
+    expect(removed.pending.credential_hashes).toEqual(["cd34"]);
+    expect(submitted.pending.credential_hashes).toEqual(["ef56"]);
   });
+
+  it("leaves credential_hashes out of a credential create's pending when the answer has none", async () => {
+    const { issuer } = api({ body: { unsigned_tx: "84a4" } });
+    const build = await issuer.build.createCredentials({
+      course_id: "c1",
+      alias: "ana",
+      credentials_to_add: [{}],
+    });
+    expect(build.pending).not.toHaveProperty("credential_hashes");
+  });
+
+  it.each([
+    { name: "no course_id", body: { unsigned_tx: "84a4" } },
+    {
+      name: "an empty course_id",
+      body: { unsigned_tx: "84a4", course_id: "" },
+    },
+  ])(
+    "throws IssuerResponseError when a course create answer has $name",
+    async ({ body }) => {
+      const { issuer } = api({ body, headers: { "X-Request-Id": "req-9" } });
+      const error = await issuer.build
+        .createCourse({ alias: "ana", teachers: [] })
+        .catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(IssuerResponseError);
+      expect(error).toMatchObject({ status: 200, requestId: "req-9" });
+    },
+  );
 });

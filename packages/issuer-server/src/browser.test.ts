@@ -12,7 +12,10 @@ describe("the browser export", () => {
   it("is what the package resolves to under the browser condition", () => {
     const pkg = JSON.parse(
       readFileSync(new URL("../package.json", import.meta.url), "utf8"),
-    ) as { exports: { ".": Record<string, string> } };
+    ) as {
+      exports: { ".": Record<string, string> };
+      sideEffects: string[];
+    };
     const conditions = Object.entries(pkg.exports["."]);
     // Conditions match in order: `browser` must come before `default`.
     expect(conditions.map(([name]) => name)).toEqual([
@@ -21,5 +24,7 @@ describe("the browser export", () => {
       "default",
     ]);
     expect(pkg.exports["."].browser).toBe("./dist/browser.js");
+    // Its throw is a side effect: a bundler must not drop the module.
+    expect(pkg.sideEffects).toEqual(["./dist/browser.js"]);
   });
 });

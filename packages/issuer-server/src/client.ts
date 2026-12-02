@@ -37,17 +37,20 @@ export interface PagedMethod<I, R extends ListBody> extends Method<I, R> {
   /**
    * Yields every item of the list, fetching pages one at a time as they are
    * needed, from page 1. The input takes no `page`; `limit` sets the page
-   * size.
+   * size. The options apply to every page request: a signal bounds the whole
+   * iteration, so `AbortSignal.timeout(ms)` is a deadline for all of it.
    */
   all(
     ...args: Args<Omit<I, "page">>
   ): AsyncGenerator<NonNullable<R["data"]>[number], void, undefined>;
 }
 
-/** What a build's write is about; the course may be missing from an answer. */
-type Described = Omit<Pending, "alias" | "since" | "tx_hash" | "course_id"> & {
-  course_id: string | undefined;
-};
+/** What a build's write is about. */
+type Described = Omit<Pending, "alias" | "since" | "tx_hash">;
+
+/** Credential hashes as the chain writes them: lowercase hex. */
+const hashes = (values: readonly string[]): string[] =>
+  values.map((value) => value.toLowerCase());
 
 /**
  * Adds `all()` to a page-numbered list: it requests page 1, 2, … and stops at
@@ -78,7 +81,10 @@ function pagedMethod<I, R extends ListBody>(
 /** A build's answer: the API's response body plus the record a wait needs. */
 export type Build<R> = R & { pending: Pending };
 
-/** The Issuer API client. Its methods return the API's response bodies unchanged. */
+/**
+ * The Issuer API client. Its methods return the API's response bodies
+ * unchanged; a build adds `pending` to its body.
+ */
 export interface Issuer {
   /** `GET /config`: the project and network the API key belongs to. */
   config(options?: RequestOptions): Promise<Out<"issuer-v1-config-get">>;
@@ -228,30 +234,31 @@ export function client(transport: Transport): Issuer {
 
   /**
    * Sends a build and adds its pending record. `describe` names what the
-   * write is about, from the input and the answer.
+   * write is about, from the input and the answer; it calls `unusable` when
+   * the answer cannot describe the write.
    */
   const build =
     <K extends keyof Ops>(
       key: K,
-      describe: (input: In<K>, answer: Out<K>) => Described,
+      describe: (
+        input: In<K>,
+        answer: Out<K>,
+        unusable: (problem: string) => never,
+      ) => Described,
     ) =>
     async (input: In<K>, options?: RequestOptions): Promise<Build<Out<K>>> => {
       const op = operations[key];
       const response = await call<AnyOperation>(transport, op, input, options);
       const answer = response.body as Out<K>;
-      const { course_id, ...about } = describe(input, answer);
-      // Only course create takes its course from the answer. The wait finds
-      // the write by its course, so a build without one cannot be waited on.
-      if (typeof course_id !== "string" || course_id === "") {
+      const unusable = (problem: string): never => {
         throw new IssuerResponseError({
           status: response.status,
-          message: `HTTP ${response.status} from ${op.method} /issuer/v1${op.path}: the answer names no course_id`,
+          message: `HTTP ${response.status} from ${op.method} /issuer/v1${op.path}: ${problem}`,
           requestId: response.headers.get("X-Request-Id"),
         });
-      }
+      };
       const pending: Pending = {
-        ...about,
-        course_id,
+        ...describe(input, answer, unusable),
         alias: (input as { alias: string }).alias,
         since: serverTime(response.headers),
       };
@@ -281,10 +288,17 @@ export function client(transport: Transport): Issuer {
       activity: body("issuer-v1-list-account-activity"),
     },
     build: {
-      createCourse: build("issuer-v1-courses-create", (_, answer) => ({
-        kind: "course_create",
-        course_id: answer.course_id,
-      })),
+      // Course create is the one build that takes its course from the answer.
+      // The wait finds a write by its course, so an answer without one cannot
+      // be waited on.
+      createCourse: build(
+        "issuer-v1-courses-create",
+        (_, answer, unusable) => ({
+          kind: "course_create",
+          course_id:
+            answer.course_id || unusable("the answer names no course_id"),
+        }),
+      ),
       manageTeachers: build("issuer-v1-courses-teachers", (input) => ({
         kind: "course_teachers_update",
         course_id: input.course_id,
@@ -295,24 +309,24 @@ export function client(transport: Transport): Issuer {
           kind: "credential_create",
           course_id: input.course_id,
           ...(answer.credential_hashes && {
-            credential_hashes: [...answer.credential_hashes],
+            credential_hashes: hashes(answer.credential_hashes),
           }),
         }),
       ),
       removeCredentials: build("issuer-v1-credentials-remove", (input) => ({
         kind: "credential_remove",
         course_id: input.course_id,
-        credential_hashes: [...input.credentials_to_remove],
+        credential_hashes: hashes(input.credentials_to_remove),
       })),
       submitEvidence: build("issuer-v1-evidence-submit", (input) => ({
         kind: "evidence_submit",
         course_id: input.course_id,
-        credential_hashes: [input.credential_hash],
+        credential_hashes: hashes([input.credential_hash]),
       })),
       updateEvidence: build("issuer-v1-evidence-update", (input) => ({
         kind: "evidence_submit",
         course_id: input.course_id,
-        credential_hashes: [input.credential_hash],
+        credential_hashes: hashes([input.credential_hash]),
       })),
       approveEvidence: build("issuer-v1-evidence-approve", (input) => ({
         kind: "evidence_approve",

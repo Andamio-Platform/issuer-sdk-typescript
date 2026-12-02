@@ -1,4 +1,9 @@
-/** The parent of every error the Issuer client throws. */
+/**
+ * The parent of the errors about an Issuer API call. Two errors are not
+ * among them: an aborted call throws its signal's `reason`, and a path
+ * parameter the URL cannot carry (missing, empty, `.`, `..` or not
+ * well-formed Unicode) throws a `TypeError` before any request is sent.
+ */
 export class IssuerError extends Error {
   override readonly name: string = "IssuerError";
 }
@@ -40,8 +45,9 @@ export class IssuerApiError extends IssuerError {
 
 /**
  * The Issuer API answered with a 2xx, but its body could not be used: reading
- * it failed, or it is not a JSON object. The call may have taken effect.
- * `cause` holds the read error, if any.
+ * it failed, or it is not a JSON object, or a course create's answer names no
+ * `course_id` (its write could not be waited on). The call may have taken
+ * effect. `cause` holds the read error, if any.
  */
 export class IssuerResponseError extends IssuerError {
   override readonly name = "IssuerResponseError";

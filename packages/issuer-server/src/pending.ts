@@ -26,9 +26,11 @@ export interface Pending {
   /** The learners the write is about: the approved ones, for `evidence_approve`. */
   learners?: string[];
   /**
-   * The server's clock when the build answered (its `Date` header), as an ISO
-   * 8601 string; the local clock when the answer had no usable `Date` header.
-   * The write lands at or after it.
+   * When the build answered, as an ISO 8601 string: the server's clock from
+   * the answer's `Date` header, or this machine's clock when the answer has
+   * no usable `Date` header. A write lands after its build answered, so it
+   * lands at or after a server-clock `since`; a local clock running ahead of
+   * the server can put `since` after the write.
    */
   since: string;
   /** The transaction hash, once a submit has one. */

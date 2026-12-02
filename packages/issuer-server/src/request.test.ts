@@ -170,6 +170,15 @@ describe("createTransport", () => {
     expect(calls[1]?.init.body).toBe('{"tx":"84a4"}');
   });
 
+  it("keeps the key it was created with", async () => {
+    const { fetch, calls } = stub(() => json(200, {}));
+    const options = { apiKey: "secret", baseUrl: BASE, fetch };
+    const request = createTransport(options);
+    options.apiKey = "bad\nkey";
+    await request({ method: "GET", path: "/config" });
+    expect(new Headers(calls[0]?.init.headers).get("X-API-Key")).toBe("secret");
+  });
+
   it("uses the global fetch by default", async () => {
     const global = vi.fn(() => Promise.resolve(json(200, { ok: 1 })));
     vi.stubGlobal("fetch", global);
