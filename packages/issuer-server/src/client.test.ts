@@ -544,6 +544,26 @@ describe("builds", () => {
     expect(build.pending.learners).toEqual(["lu"]);
   });
 
+  it("describes the request sent, when the caller changes the input during the call", async () => {
+    const { issuer, calls } = api({ body: { unsigned_tx: "84a4" } });
+    const input = {
+      course_id: "c1",
+      alias: "ana",
+      credentials_to_remove: ["ab12"],
+    };
+    const pending = issuer.build.removeCredentials(input);
+    input.course_id = "c2";
+    input.alias = "mo";
+    input.credentials_to_remove.push("cd34");
+    const build = await pending;
+    expect(calls[0]?.url).toContain("/courses/c1/");
+    expect(build.pending).toMatchObject({
+      course_id: "c1",
+      alias: "ana",
+      credential_hashes: ["ab12"],
+    });
+  });
+
   it("writes credential hashes in lowercase, as the chain does", async () => {
     const { issuer } = api({
       body: { unsigned_tx: "84a4", credential_hashes: ["AB12"] },

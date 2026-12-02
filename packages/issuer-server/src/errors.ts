@@ -67,9 +67,10 @@ export class IssuerResponseError extends IssuerError {
 }
 
 /**
- * The Issuer API gave no answer: the request failed on the network. `cause`
- * holds the underlying error. A request the caller aborted through its
- * `signal` throws the signal's `reason` instead.
+ * The Issuer API gave no answer: the request failed on the network. A POST
+ * may still have reached the API and taken effect. `cause` holds the
+ * underlying error. A request the caller aborted through its `signal` throws
+ * the signal's `reason` instead.
  */
 export class IssuerConnectionError extends IssuerError {
   override readonly name = "IssuerConnectionError";

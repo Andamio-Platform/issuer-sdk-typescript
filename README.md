@@ -7,6 +7,10 @@ TypeScript SDK for the Andamio Issuer API. Two packages:
 | `@andamio/issuer-server`  | Your server          | Typed client for the Issuer API reads and builds, plus the flows a transaction needs: sign-in check, account get-or-create, submit, check and wait. Holds the API key. |
 | `@andamio/issuer-browser` | Your users' browsers | Signers for social login and browser wallets: sign in, and sign transactions with the user's own wallet.                                                               |
 
+`@andamio/issuer-server` throws when it loads in a browser. Browser code that
+needs its types imports them with `import type`, which leaves no import of the
+package behind.
+
 Status: in development, not yet published.
 
 ## Development

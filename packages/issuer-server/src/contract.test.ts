@@ -45,7 +45,11 @@ describe("the contract's models", () => {
       read("./generated/contract.ts").matchAll(/^export interface (\w+)/gm),
       (m) => String(m[1]),
     );
-    const exported = new Set(read("./index.ts").match(/\w+/g));
+    const block =
+      /export type \{([^}]*)\} from "\.\/generated\/contract\.js"/.exec(
+        read("./index.ts"),
+      );
+    const exported = new Set(block?.[1]?.match(/\w+/g));
     expect(models.length).toBeGreaterThan(0);
     expect(models.filter((name) => !exported.has(name))).toEqual([]);
   });

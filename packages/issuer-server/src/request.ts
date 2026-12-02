@@ -11,7 +11,8 @@ export const BASE_PATH = "/issuer/v1";
 /**
  * The part of `fetch` the client uses. Pass one for logging or a test double.
  * A wrapper that retries must not retry POSTs: a repeated `submit` can send a
- * transaction twice.
+ * transaction twice. Pass `init` through unchanged: its `redirect: "manual"`
+ * keeps the API key from following a redirect to another host.
  */
 export type FetchLike = (input: string, init: RequestInit) => Promise<Response>;
 

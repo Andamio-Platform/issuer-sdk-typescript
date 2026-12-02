@@ -9,6 +9,7 @@ import {
 } from "./operations.js";
 import { serverTime, type Pending } from "./pending.js";
 import {
+  BASE_PATH,
   createTransport,
   type RequestOptions,
   type Transport,
@@ -248,18 +249,21 @@ export function client(transport: Transport): Issuer {
     ) =>
     async (input: In<K>, options?: RequestOptions): Promise<Build<Out<K>>> => {
       const op = operations[key];
-      const response = await call<AnyOperation>(transport, op, input, options);
+      // A copy, so `pending` describes the request sent even when the caller
+      // changes the input object while the call runs.
+      const sent = structuredClone(input);
+      const response = await call<AnyOperation>(transport, op, sent, options);
       const answer = response.body as Out<K>;
       const unusable = (problem: string): never => {
         throw new IssuerResponseError({
           status: response.status,
-          message: `HTTP ${response.status} from ${op.method} /issuer/v1${op.path}: ${problem}`,
+          message: `HTTP ${response.status} from ${op.method} ${BASE_PATH}${op.path}: ${problem}`,
           requestId: response.headers.get("X-Request-Id"),
         });
       };
       const pending: Pending = {
-        ...describe(input, answer, unusable),
-        alias: (input as { alias: string }).alias,
+        ...describe(sent, answer, unusable),
+        alias: (sent as { alias: string }).alias,
         since: serverTime(response.headers),
       };
       return { ...answer, pending };

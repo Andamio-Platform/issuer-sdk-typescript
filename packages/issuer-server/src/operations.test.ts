@@ -153,7 +153,7 @@ describe("call", () => {
       path: "/courses/c1/credentials/h1/evidence/submit",
       query: {},
       body: { alias: "ana", evidence_info: "e" },
-      signal,
     });
+    expect(requests[0]?.signal).toBe(signal);
   });
 });

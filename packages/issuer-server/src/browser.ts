@@ -1,5 +1,7 @@
 // The package's `browser` export. A bundler building for the browser resolves
-// the package here, so the API key never reaches a browser bundle.
+// the package here, and the bundle throws when it loads. It cannot keep a key
+// out of the bundle: the key comes from the caller, so keep it in server-only
+// configuration.
 const serverOnly = (): never => {
   throw new Error(
     "@andamio/issuer-server runs on a server only: it holds the Issuer API key. " +

@@ -37,3 +37,7 @@ When the contract gains an operation:
 3. Add its method to `Issuer` and `client()` in
    `packages/issuer-server/src/client.ts`, and a case to `cases` in
    `client.test.ts`, which fails until every operation has a method.
+4. Export any new model from `packages/issuer-server/src/index.ts`
+   (`contract.test.ts` fails until it is). A new runtime export from
+   `index.ts` also needs a `serverOnly` stub in `browser.ts`, or the pack
+   check fails.
