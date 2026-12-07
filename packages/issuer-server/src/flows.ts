@@ -61,8 +61,8 @@ export interface WaitOptions {
    * How long to wait before giving up, in milliseconds: above 0 and at most
    * 2147483647 (about 24.8 days). Defaults to 10 min. Every check gets a
    * budget of at least one `intervalMs`, so `wait` can return up to
-   * `intervalMs` after the timeout. A timeout shorter than the indexer's lag
-   * weakens the safety of building again after `stalled`, because the write
+   * `intervalMs` after the timeout. A timeout shorter than the time a landed
+   * write takes to show in `check` weakens the safety of building again after `stalled`, because the write
    * may land after the wait gives up. Keep the default unless there is a
    * reason.
    */
@@ -79,7 +79,7 @@ export interface Flows {
    * submit that is `unknown` may still have landed: no answer, an answer that
    * cannot be used, 409 ALREADY_SUBMITTED, 502 SUBMISSION_ERROR, a 502, 503
    * or 504 with no error code, or an abort of `signal` after the request was
-   * sent (the gateway's send outlives the call). A 503 SERVICE_UNAVAILABLE
+   * sent (the API may still send it). A 503 SERVICE_UNAVAILABLE
    * means the API key could not be checked, so nothing was submitted: it
    * throws. A transaction too large for the network is refused before it is
    * sent, as TRANSACTION_FAILED with `rebuild`: build it again with less
@@ -143,11 +143,11 @@ export interface Flows {
 }
 
 // Copies of facts the SDK cannot read: the network's maxTxSize protocol
-// parameter, which a governance vote can change, and the size of the sponsor's
-// witness, which the gateway adds before it sends. Neither is in `/config`.
+// parameter, which a governance vote can change, and the size of the signature
+// the API adds to pay the fee before it sends. Neither is in `/config`.
 /** The largest signed transaction the network accepts, in bytes. */
 const MAX_TX_BYTES = 16384;
-/** The bytes the gateway adds to a signed transaction when it sends it: the sponsor's witness. */
+/** The bytes the API adds to a signed transaction when it sends it: the fee payer's signature. */
 const SPONSOR_WITNESS_BYTES = 101;
 
 // Node runs a longer timer after 1 ms, so `wait` refuses a longer interval or
@@ -188,7 +188,7 @@ const isTransient = (error: unknown): boolean =>
  * 504 with no error code (the gateway's own errors always carry one, so the
  * answer came from infrastructure in front of it, or its body could not be
  * read), or an abort of the caller's `signal` after the request was sent (the
- * gateway sends on a context that outlives the call). A signal already aborted before
+ * API may still send it). A signal already aborted before
  * the request is thrown by the caller instead, and nothing is sent.
  */
 function mayHaveLanded(error: unknown, signal?: AbortSignal): boolean {

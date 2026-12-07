@@ -49,7 +49,12 @@ export interface AccountPending extends PendingBase {
   address: string;
 }
 
-/** What a wait needs to find a build's write in the caller's activity. */
+/**
+ * What a wait needs to find a write: a build's in the caller's activity, or an
+ * account creation's in its address's account list. It is plain JSON and not
+ * sealed: keep it on your server, next to the session it belongs to, and never
+ * take it back from a browser.
+ */
 export type Pending =
   CoursePending | CredentialPending | ApprovalPending | AccountPending;
 

@@ -1,5 +1,5 @@
 {
-  "generator": "@meshsdk/core-cst 2.0.1 signData; payment key m/1852'/1815'/0'/0/0 of the 24-word mnemonic whose entropy is 32 zero bytes (\"abandon\" x23, \"art\")",
+  "generator": "@meshsdk/core-cst 2.0.1 signData; payment key m/1852'/1815'/0'/0/0 of the 24-word mnemonic whose entropy is 32 zero bytes (\"abandon\" x23, \"art\"): a public test mnemonic, never fund it",
   "vectors": [
     {
       "name": "preprod base address",
