@@ -586,8 +586,8 @@ describe("signIn.verify: input types and binding", () => {
 describe("signIn.verify: Ed25519 malleability and small-order keys", () => {
   const check = (proof: SignInProof) =>
     signIn.verify(proof, ISSUED, { network: "mainnet" });
-  // The 14 encodings of small-order Ed25519 points: the 8 canonical ones, the 3
-  // aliases with y at or above the field prime, and the 3 points with x = 0
+  // The 14 encodings of small-order Ed25519 points: the 8 canonical ones, the 4
+  // aliases with y at or above the field prime, and the 2 points with x = 0
   // given the sign bit. Each checked by decoding it and multiplying by the
   // cofactor 8.
   const SMALL_ORDER = [

@@ -46,20 +46,25 @@ export type CheckResult = Landed | { status: "pending" };
 
 /**
  * The end of a wait. `landed` is a write that landed before the deadline.
- * `stalled` means the last check, at the deadline, read the activity and did
- * not find the write. When that check got no answer, `wait` throws instead.
+ * `stalled` means the last check, at the deadline, got an answer and did not
+ * find the write. When that check got no answer, `wait` throws instead.
  */
 export type WaitResult = Landed | { status: "stalled" };
 
 export interface WaitOptions {
-  /** Time between checks, in milliseconds: finite and above 0. Defaults to 5 s. */
+  /**
+   * Time between checks, in milliseconds: above 0 and at most 2147483647
+   * (about 24.8 days). Defaults to 5 s.
+   */
   intervalMs?: number;
   /**
-   * How long to wait before giving up, in milliseconds: finite and above 0.
-   * Defaults to 10 min. Every check gets a budget of at least one
-   * `intervalMs`, so `wait` can return up to `intervalMs` after the timeout. A timeout shorter than the indexer's lag weakens the safety of
-   * building again after `stalled`, because the write may land after the wait
-   * gives up. Keep the default unless there is a reason.
+   * How long to wait before giving up, in milliseconds: above 0 and at most
+   * 2147483647 (about 24.8 days). Defaults to 10 min. Every check gets a
+   * budget of at least one `intervalMs`, so `wait` can return up to
+   * `intervalMs` after the timeout. A timeout shorter than the indexer's lag
+   * weakens the safety of building again after `stalled`, because the write
+   * may land after the wait gives up. Keep the default unless there is a
+   * reason.
    */
   timeoutMs?: number;
   /** Aborts the wait; it then throws the signal's `reason`. */
@@ -78,8 +83,7 @@ export interface Flows {
    * means the API key could not be checked, so nothing was submitted: it
    * throws. A transaction too large for the network is refused before it is
    * sent, as TRANSACTION_FAILED with `rebuild`: build it again with less
-   * content. `check` the pending record
-   * before sending the transaction again.
+   * content. `check` the pending record before sending the transaction again.
    */
   submit(
     signedTx: string,
@@ -113,9 +117,11 @@ export interface Flows {
    * 429) counts as a pending check: the wait checks again after `intervalMs`.
    * Any other error propagates at once. The last check, at the deadline,
    * decides the result: `stalled` when it answered, or its error when it
-   * failed transiently. A check still running at the deadline is cut short and
-   * throws an `IssuerConnectionError`. A non-positive or non-finite `intervalMs` or `timeoutMs` throws
-   * a `TypeError` before any request.
+   * failed transiently. Each check has a budget: the time left to the
+   * deadline, and at least one `intervalMs`. A check still running when its
+   * budget ends is cut short and throws an `IssuerConnectionError`. An
+   * `intervalMs` or `timeoutMs` that is not above 0 and at most 2147483647
+   * throws a `TypeError` before any request.
    */
   wait(pending: Pending, options?: WaitOptions): Promise<WaitResult>;
   accounts: {
@@ -144,15 +150,22 @@ const MAX_TX_BYTES = 16384;
 /** The bytes the gateway adds to a signed transaction when it sends it: the sponsor's witness. */
 const SPONSOR_WITNESS_BYTES = 101;
 
-/** The submit answers that refuse the write, by error code: the code, and whether a rebuild helps. */
-const SUBMIT_REFUSALS: readonly (readonly [
-  number,
-  SubmitRefusalCode,
-  boolean,
-])[] = [
+// Node runs a longer timer after 1 ms, so `wait` refuses a longer interval or
+// timeout.
+/** The longest delay a timer takes, in milliseconds. */
+const MAX_TIMER_MS = 2147483647;
+
+/** A submit refusal: the status, the error code, and whether a rebuild helps. */
+type SubmitRefusal = readonly [number, SubmitRefusalCode, boolean];
+
+/** The gateway's refusal of a transaction it could not send, one too large among them. */
+const TRANSACTION_FAILED: SubmitRefusal = [400, "TRANSACTION_FAILED", true];
+
+/** The submit answers that refuse the write. */
+const SUBMIT_REFUSALS: readonly SubmitRefusal[] = [
   [410, "BUILD_EXPIRED", true],
   [404, "BUILD_NOT_FOUND", true],
-  [400, "TRANSACTION_FAILED", true],
+  TRANSACTION_FAILED,
   [402, "QUOTA_EXHAUSTED", false],
   [402, "ACCOUNT_DISABLED", false],
 ];
@@ -173,9 +186,9 @@ const isTransient = (error: unknown): boolean =>
  * Whether a failed write may still have landed: no answer, an answer that
  * cannot be used, 409 ALREADY_SUBMITTED, 502 SUBMISSION_ERROR, a 502, 503 or
  * 504 with no error code (the gateway's own errors always carry one, so the
- * answer came from infrastructure in front of it),
- * or an abort of the caller's `signal` after the request was sent (the gateway
- * sends on a context that outlives the call). A signal already aborted before
+ * answer came from infrastructure in front of it, or its body could not be
+ * read), or an abort of the caller's `signal` after the request was sent (the
+ * gateway sends on a context that outlives the call). A signal already aborted before
  * the request is thrown by the caller instead, and nothing is sent.
  */
 function mayHaveLanded(error: unknown, signal?: AbortSignal): boolean {
@@ -280,7 +293,8 @@ export function flows(transport: Transport): Flows {
     // the network accepts, with the gateway's own answer to it. `signedTx` is
     // hex: two characters per byte.
     if (signedTx.length / 2 + SPONSOR_WITNESS_BYTES > MAX_TX_BYTES) {
-      return { status: "refused", code: "TRANSACTION_FAILED", rebuild: true };
+      const [, code, rebuild] = TRANSACTION_FAILED;
+      return { status: "refused", code, rebuild };
     }
     // Thrown before anything is sent: the write has not been submitted.
     options?.signal?.throwIfAborted();
@@ -479,8 +493,10 @@ export function flows(transport: Transport): Flows {
       ["intervalMs", intervalMs],
       ["timeoutMs", timeoutMs],
     ] as const) {
-      if (!Number.isFinite(value) || value <= 0) {
-        throw new TypeError(`${name} must be a finite number above 0`);
+      if (!(value > 0 && value <= MAX_TIMER_MS)) {
+        throw new TypeError(
+          `${name} must be a number above 0 and at most ${MAX_TIMER_MS}`,
+        );
       }
     }
     const deadline = Date.now() + timeoutMs;
@@ -489,8 +505,9 @@ export function flows(transport: Transport): Flows {
       // Why this check said nothing about the write, when it did not.
       let silent: unknown;
       try {
-        // A check gets at least one interval, so the last one scheduled at the
-        // deadline still reads. One still running at the deadline is cut short.
+        // A check's budget is the time left, and at least one interval, so the
+        // last one scheduled at the deadline still reads. One still running
+        // when its budget ends is cut short.
         const checked = await boundedCheck(
           pending,
           Math.max(deadline - Date.now(), intervalMs),

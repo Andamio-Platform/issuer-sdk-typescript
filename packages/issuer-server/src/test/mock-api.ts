@@ -24,12 +24,7 @@ export function api(...answers: Answer[]) {
       body: {},
     };
     if (answer.network) return Promise.reject(new TypeError("fetch failed"));
-    return Promise.resolve(
-      new Response(JSON.stringify(answer.body), {
-        status: answer.status ?? 200,
-        headers: { "Content-Type": "application/json", ...answer.headers },
-      }),
-    );
+    return Promise.resolve(respond(answer));
   });
   const options = { apiKey: "key-1", baseUrl: BASE, fetch };
   return {
@@ -37,6 +32,14 @@ export function api(...answers: Answer[]) {
     transport: createTransport(options),
     calls,
   };
+}
+
+/** The JSON response an answer describes. */
+export function respond(answer: Answer): Response {
+  return new Response(JSON.stringify(answer.body), {
+    status: answer.status ?? 200,
+    headers: { "Content-Type": "application/json", ...answer.headers },
+  });
 }
 
 export function sent(call: { url: string; init: RequestInit } | undefined) {

@@ -8,6 +8,7 @@ import {
   BASE,
   errorAnswer,
   hangUntilAbort,
+  respond,
   sent,
   type Answer,
 } from "./test/mock-api.js";
@@ -576,7 +577,7 @@ describe("check and wait", () => {
         .wait(pending, { intervalMs: 1000, timeoutMs: 2500 })
         .catch((e: unknown) => e);
       await vi.advanceTimersByTimeAsync(2500);
-      expect(await waiting).toBeInstanceOf(IssuerConnectionError);
+      expectNoAnswer(await waiting);
       expect(fetch).toHaveBeenCalledTimes(1);
     });
 
@@ -585,15 +586,7 @@ describe("check and wait", () => {
       let count = 0;
       const fetch = vi.fn((_url: string, init: RequestInit) =>
         count++ === 0
-          ? Promise.resolve(
-              new Response(
-                JSON.stringify(errorAnswer(502, "BAD_GATEWAY").body),
-                {
-                  status: 502,
-                  headers: { "Content-Type": "application/json" },
-                },
-              ),
-            )
+          ? Promise.resolve(respond(errorAnswer(502, "BAD_GATEWAY")))
           : hangUntilAbort(init),
       );
       const issuer = createIssuer({ apiKey: "key-1", baseUrl: BASE, fetch });
@@ -601,8 +594,57 @@ describe("check and wait", () => {
         .wait(pending, { intervalMs: 1000, timeoutMs: 2500 })
         .catch((e: unknown) => e);
       await vi.advanceTimersByTimeAsync(10000);
-      expect(await waiting).toBeInstanceOf(IssuerConnectionError);
+      expectNoAnswer(await waiting);
       expect(fetch).toHaveBeenCalledTimes(2);
+    });
+
+    it("throws IssuerConnectionError when the check at the deadline never answers after a pending check", async () => {
+      vi.useFakeTimers({ now: new Date("2026-12-02T10:00:10Z") });
+      const fetch = answersThenHangs(3, activityPage([]));
+      const issuer = createIssuer({ apiKey: "key-1", baseUrl: BASE, fetch });
+      const waiting = issuer
+        .wait(pending, { intervalMs: 1000, timeoutMs: 2500 })
+        .catch((e: unknown) => e);
+      await vi.advanceTimersByTimeAsync(10000);
+      expectNoAnswer(await waiting);
+      expect(fetch).toHaveBeenCalledTimes(4);
+    });
+
+    it("cuts a check short when its budget of one interval ends, not at the deadline", async () => {
+      vi.useFakeTimers({ now: new Date("2026-12-02T10:00:10Z") });
+      // Checks at 0 and 1000 answer; the one at 2000 hangs, with a budget of
+      // one interval because 500 ms are left.
+      const fetch = answersThenHangs(2, activityPage([]));
+      const issuer = createIssuer({ apiKey: "key-1", baseUrl: BASE, fetch });
+      let outcome: unknown;
+      void issuer.wait(pending, { intervalMs: 1000, timeoutMs: 2500 }).then(
+        (value) => {
+          outcome = value;
+        },
+        (error: unknown) => {
+          outcome = error;
+        },
+      );
+      await vi.advanceTimersByTimeAsync(2999);
+      expect(fetch).toHaveBeenCalledTimes(3);
+      expect(outcome).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(1);
+      expectNoAnswer(outcome);
+    });
+
+    it("throws the caller's reason when the caller aborts while a check hangs", async () => {
+      vi.useFakeTimers({ now: new Date("2026-12-02T10:00:10Z") });
+      const fetch = answersThenHangs(0, activityPage([]));
+      const issuer = createIssuer({ apiKey: "key-1", baseUrl: BASE, fetch });
+      const controller = new AbortController();
+      const reason = new Error("stop waiting");
+      const waiting = issuer
+        .wait(pending, { signal: controller.signal })
+        .catch((e: unknown) => e);
+      await vi.advanceTimersByTimeAsync(100);
+      controller.abort(reason);
+      expect(await waiting).toBe(reason);
+      expect(fetch).toHaveBeenCalledTimes(1);
     });
 
     it("rejects with the caller's reason when aborted while sleeping, and makes no more calls", async () => {
@@ -780,6 +822,23 @@ function item(fields: Record<string, unknown>): Record<string, unknown> {
   return { timestamp: "2026-12-02T10:00:05Z", actor: "ana", ...fields };
 }
 
+/** The error a wait throws when a check got no answer within its budget. */
+function expectNoAnswer(error: unknown): void {
+  expect(error).toBeInstanceOf(IssuerConnectionError);
+  expect(error).toMatchObject({
+    message: "wait: the check got no answer before the deadline",
+    cause: { name: "AbortError" },
+  });
+}
+
+/** Answers the first `n` requests with `answer`, then never answers. */
+function answersThenHangs(n: number, answer: Answer) {
+  let count = 0;
+  return vi.fn((_url: string, init: RequestInit) =>
+    count++ < n ? Promise.resolve(respond(answer)) : hangUntilAbort(init),
+  );
+}
+
 /** Answers each request after `ms`, as a network round trip does. Rejects with the signal's reason when it aborts. */
 function lateApi(ms: number, ...answers: Answer[]) {
   let count = 0;
@@ -788,16 +847,7 @@ function lateApi(ms: number, ...answers: Answer[]) {
       body: {},
     };
     return new Promise<Response>((resolve, reject) => {
-      const timer = setTimeout(
-        () =>
-          resolve(
-            new Response(JSON.stringify(answer.body), {
-              status: answer.status ?? 200,
-              headers: { "Content-Type": "application/json" },
-            }),
-          ),
-        ms,
-      );
+      const timer = setTimeout(() => resolve(respond(answer)), ms);
       init.signal?.addEventListener("abort", () => {
         clearTimeout(timer);
         reject(init.signal?.reason);
@@ -834,6 +884,8 @@ describe("wait: options", () => {
       name: "timeoutMs Infinity",
       options: { timeoutMs: Number.POSITIVE_INFINITY },
     },
+    { name: "intervalMs above 2147483647", options: { intervalMs: 2 ** 31 } },
+    { name: "timeoutMs above 2147483647", options: { timeoutMs: 2 ** 31 } },
   ])("throws a TypeError before any read for $name", async ({ options }) => {
     const { issuer, calls } = api(activityPage([]));
     await expect(issuer.wait(pending, options)).rejects.toThrow(TypeError);

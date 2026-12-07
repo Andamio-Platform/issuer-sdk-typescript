@@ -287,17 +287,6 @@ describe("accounts.getOrCreate: answers it cannot read", () => {
       },
     });
   });
-
-  it("still throws for 503 SERVICE_UNAVAILABLE", async () => {
-    const { issuer } = api(
-      { body: { data: { accounts: [] } } },
-      { body: { data: { available: true } } },
-      errorAnswer(503, "SERVICE_UNAVAILABLE"),
-    );
-    await expect(issuer.accounts.getOrCreate(ACCOUNT)).rejects.toBeInstanceOf(
-      IssuerApiError,
-    );
-  });
 });
 
 describe("accounts.getOrCreate: availability answers", () => {

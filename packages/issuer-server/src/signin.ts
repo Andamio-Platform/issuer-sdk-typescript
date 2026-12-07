@@ -267,9 +267,9 @@ function checkProof(
   if (key.has(-1) && key.get(-1) !== ED25519) reject("malformed");
   const publicBytes = key.get(-2);
   if (!isBytes(publicBytes) || publicBytes.length !== 32) reject("malformed");
-  const unsigned = Buffer.from(publicBytes);
-  unsigned[31] = (unsigned[31] ?? 0) & 0x7f;
-  if (SMALL_ORDER_KEYS.has(unsigned.toString("hex"))) reject("malformed");
+  const masked = Buffer.from(publicBytes);
+  masked[31] = (masked[31] ?? 0) & 0x7f;
+  if (SMALL_ORDER_KEYS.has(masked.toString("hex"))) reject("malformed");
 
   const publicKey = publicKeyOf(publicBytes);
   const sigStructure = encode([
