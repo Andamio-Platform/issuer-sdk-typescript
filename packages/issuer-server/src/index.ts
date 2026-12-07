@@ -2,7 +2,7 @@ export { createIssuer } from "./client.js";
 export type { Build, Issuer, IssuerOptions, PagedMethod } from "./client.js";
 export type {
   AccountResult,
-  Settlement,
+  CheckResult,
   SubmitRefusalCode,
   SubmitResult,
   WaitOptions,

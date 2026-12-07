@@ -369,13 +369,13 @@ describe("check and wait", () => {
 
     it("lands once the address lists the alias", async () => {
       const { issuer, calls } = api({ body: { data: { accounts: ["ana"] } } });
-      expect(await issuer.check(pending)).toBe("landed");
+      expect(await issuer.check(pending)).toStrictEqual({ status: "landed" });
       expect(calls[0]?.url).toBe(`${API}/addresses/addr_test1q/accounts`);
     });
 
     it("is pending while the address does not list the alias", async () => {
       const { issuer } = api({ body: { data: { accounts: [] } } });
-      expect(await issuer.check(pending)).toBe("pending");
+      expect(await issuer.check(pending)).toEqual({ status: "pending" });
     });
   });
 
@@ -409,7 +409,7 @@ describe("check and wait", () => {
           credential_hashes: ["h1"],
           tx_hash: "ab",
         }),
-      ).toBe("pending");
+      ).toEqual({ status: "pending" });
       const second = api(
         activityPage([item({ kind: "enrollment", tx_hash: "ab" })]),
       );
@@ -420,7 +420,7 @@ describe("check and wait", () => {
           credential_hashes: ["h1"],
           tx_hash: "ab",
         }),
-      ).toBe("pending");
+      ).toEqual({ status: "pending" });
       const third = api(
         activityPage([item({ kind: "evidence_submit", tx_hash: "ab" })]),
       );
@@ -431,7 +431,7 @@ describe("check and wait", () => {
           credential_hashes: ["h1"],
           tx_hash: "ab",
         }),
-      ).toBe("landed");
+      ).toEqual({ status: "landed", tx_hash: "ab" });
     });
 
     it("matches a credential write by kind, time and credential_hash", async () => {
@@ -445,13 +445,15 @@ describe("check and wait", () => {
           item({ kind: "credential_create", credential_hash: "h1" }),
         ]),
       );
-      expect(await landed.issuer.check(pending)).toBe("landed");
+      expect(await landed.issuer.check(pending)).toEqual({ status: "landed" });
       const otherHash = api(
         activityPage([
           item({ kind: "credential_create", credential_hash: "h2" }),
         ]),
       );
-      expect(await otherHash.issuer.check(pending)).toBe("pending");
+      expect(await otherHash.issuer.check(pending)).toEqual({
+        status: "pending",
+      });
     });
 
     it("ignores a row older than since", async () => {
@@ -463,9 +465,9 @@ describe("check and wait", () => {
           }),
         ]),
       );
-      expect(await issuer.check({ ...base, kind: "course_create" })).toBe(
-        "pending",
-      );
+      expect(await issuer.check({ ...base, kind: "course_create" })).toEqual({
+        status: "pending",
+      });
     });
 
     it("accepts a row at exactly since", async () => {
@@ -474,9 +476,9 @@ describe("check and wait", () => {
           item({ kind: "course_create", timestamp: "2026-12-02T10:00:00Z" }),
         ]),
       );
-      expect(await issuer.check({ ...base, kind: "course_create" })).toBe(
-        "landed",
-      );
+      expect(await issuer.check({ ...base, kind: "course_create" })).toEqual({
+        status: "landed",
+      });
     });
 
     it("matches an evidence approval by kind, time, and a learner in submission_author", async () => {
@@ -494,7 +496,7 @@ describe("check and wait", () => {
           }),
         ]),
       );
-      expect(await landed.issuer.check(pending)).toBe("landed");
+      expect(await landed.issuer.check(pending)).toEqual({ status: "landed" });
       const other = api(
         activityPage([
           item({
@@ -504,7 +506,7 @@ describe("check and wait", () => {
           }),
         ]),
       );
-      expect(await other.issuer.check(pending)).toBe("pending");
+      expect(await other.issuer.check(pending)).toEqual({ status: "pending" });
     });
 
     it("ignores an approval that refuses the learner's evidence", async () => {
@@ -522,16 +524,16 @@ describe("check and wait", () => {
           }),
         ]),
       );
-      expect(await issuer.check(pending)).toBe("pending");
+      expect(await issuer.check(pending)).toEqual({ status: "pending" });
     });
 
     it("ignores a write another actor made, with the same kind and time", async () => {
       const { issuer } = api(
         activityPage([item({ kind: "course_create", actor: "bo" })]),
       );
-      expect(await issuer.check({ ...base, kind: "course_create" })).toBe(
-        "pending",
-      );
+      expect(await issuer.check({ ...base, kind: "course_create" })).toEqual({
+        status: "pending",
+      });
     });
 
     it("ignores a row whose timestamp does not parse", async () => {
@@ -540,9 +542,9 @@ describe("check and wait", () => {
           item({ kind: "course_create", timestamp: "not-a-date" }),
         ]),
       );
-      expect(await issuer.check({ ...base, kind: "course_create" })).toBe(
-        "pending",
-      );
+      expect(await issuer.check({ ...base, kind: "course_create" })).toEqual({
+        status: "pending",
+      });
     });
 
     it("stops paging when the last row's timestamp does not parse", async () => {
@@ -553,9 +555,9 @@ describe("check and wait", () => {
         ),
         activityPage([item({ kind: "course_create" })]),
       );
-      expect(await issuer.check({ ...base, kind: "course_create" })).toBe(
-        "pending",
-      );
+      expect(await issuer.check({ ...base, kind: "course_create" })).toEqual({
+        status: "pending",
+      });
       expect(calls).toHaveLength(1);
     });
 
@@ -569,9 +571,18 @@ describe("check and wait", () => {
 
     it("matches a course create by kind and time alone", async () => {
       const { issuer } = api(activityPage([item({ kind: "course_create" })]));
-      expect(await issuer.check({ ...base, kind: "course_create" })).toBe(
-        "landed",
+      expect(await issuer.check({ ...base, kind: "course_create" })).toEqual({
+        status: "landed",
+      });
+    });
+
+    it("returns the tx_hash of the matched row when the pending record has none", async () => {
+      const { issuer } = api(
+        activityPage([item({ kind: "course_create", tx_hash: "ee" })]),
       );
+      expect(
+        await issuer.check({ ...base, kind: "course_create" }),
+      ).toStrictEqual({ status: "landed", tx_hash: "ee" });
     });
 
     it("pages with the cursor until it finds the write", async () => {
@@ -579,9 +590,9 @@ describe("check and wait", () => {
         activityPage([item({ kind: "enrollment" })], "n2"),
         activityPage([item({ kind: "course_create" })]),
       );
-      expect(await issuer.check({ ...base, kind: "course_create" })).toBe(
-        "landed",
-      );
+      expect(await issuer.check({ ...base, kind: "course_create" })).toEqual({
+        status: "landed",
+      });
       expect(calls[1]?.url).toBe(
         `${API}/accounts/ana/activity?course_id=c1&cursor=n2&limit=100`,
       );
@@ -598,17 +609,17 @@ describe("check and wait", () => {
         ),
         activityPage([item({ kind: "course_create" })]),
       );
-      expect(await issuer.check({ ...base, kind: "course_create" })).toBe(
-        "pending",
-      );
+      expect(await issuer.check({ ...base, kind: "course_create" })).toEqual({
+        status: "pending",
+      });
       expect(calls).toHaveLength(1);
     });
 
     it("is pending when the feed ends without the write", async () => {
       const { issuer, calls } = api(activityPage([]));
-      expect(await issuer.check({ ...base, kind: "course_create" })).toBe(
-        "pending",
-      );
+      expect(await issuer.check({ ...base, kind: "course_create" })).toEqual({
+        status: "pending",
+      });
       expect(calls).toHaveLength(1);
     });
 
@@ -658,7 +669,7 @@ describe("check and wait", () => {
       const { issuer, calls } = api(
         activityPage([item({ kind: "course_create" })]),
       );
-      expect(await issuer.wait(pending)).toBe("landed");
+      expect(await issuer.wait(pending)).toEqual({ status: "landed" });
       expect(calls).toHaveLength(1);
     });
 
@@ -671,7 +682,7 @@ describe("check and wait", () => {
       );
       const waiting = issuer.wait(pending, { intervalMs: 1000 });
       await vi.advanceTimersByTimeAsync(2000);
-      expect(await waiting).toBe("landed");
+      expect(await waiting).toEqual({ status: "landed" });
       expect(calls).toHaveLength(3);
     });
 
@@ -683,7 +694,7 @@ describe("check and wait", () => {
         timeoutMs: 2500,
       });
       await vi.advanceTimersByTimeAsync(10000);
-      expect(await waiting).toBe("stalled");
+      expect(await waiting).toEqual({ status: "stalled" });
     });
 
     it("checks three times before 2500 ms, then four times and stalls at it", async () => {
@@ -696,7 +707,7 @@ describe("check and wait", () => {
       await vi.advanceTimersByTimeAsync(2499);
       expect(calls).toHaveLength(3);
       await vi.advanceTimersByTimeAsync(1);
-      expect(await waiting).toBe("stalled");
+      expect(await waiting).toEqual({ status: "stalled" });
       expect(calls).toHaveLength(4);
     });
 
@@ -711,7 +722,7 @@ describe("check and wait", () => {
         timeoutMs: 2500,
       });
       await vi.advanceTimersByTimeAsync(2500);
-      expect(await waiting).toBe("stalled");
+      expect(await waiting).toEqual({ status: "stalled" });
       expect(fetch).toHaveBeenCalledTimes(1);
     });
 
@@ -741,7 +752,7 @@ describe("check and wait", () => {
       await vi.advanceTimersByTimeAsync(1);
       expect(calls).toHaveLength(2);
       await vi.advanceTimersByTimeAsync(600000);
-      expect(await waiting).toBe("stalled");
+      expect(await waiting).toEqual({ status: "stalled" });
     });
 
     it("throws the signal's reason when aborted", async () => {
@@ -755,11 +766,57 @@ describe("check and wait", () => {
       expect(await outcome).toBe(reason);
     });
 
-    it("propagates a check error rather than polling on", async () => {
+    it.each([
+      { name: "400", answer: errorAnswer(400, "BAD_REQUEST") },
+      { name: "404", answer: errorAnswer(404, "NOT_FOUND") },
+    ])(
+      "propagates a $name check error at once rather than polling on",
+      async ({ answer }) => {
+        vi.useFakeTimers({ now: new Date("2026-12-02T10:00:10Z") });
+        const { issuer, calls } = api(answer);
+        await expect(issuer.wait(pending)).rejects.toBeInstanceOf(
+          IssuerApiError,
+        );
+        expect(calls).toHaveLength(1);
+      },
+    );
+
+    it.each([
+      { name: "a connection failure", answer: { body: {}, network: true } },
+      { name: "a 502 with a code", answer: errorAnswer(502, "BAD_GATEWAY") },
+      { name: "a 429", answer: errorAnswer(429, "RATE_LIMITED") },
+      { name: "an unusable 2xx", answer: { body: "not an object" } },
+    ])("checks again after $name and returns landed", async ({ answer }) => {
+      const { issuer, calls } = api(
+        answer,
+        activityPage([item({ kind: "course_create" })]),
+      );
+      expect(await issuer.wait(pending, { intervalMs: 1 })).toStrictEqual({
+        status: "landed",
+      });
+      expect(calls).toHaveLength(2);
+    });
+
+    it("returns the matched row's tx_hash", async () => {
+      const { issuer } = api(
+        activityPage([item({ kind: "course_create", tx_hash: "ee" })]),
+      );
+      expect(await issuer.wait(pending, { intervalMs: 1 })).toStrictEqual({
+        status: "landed",
+        tx_hash: "ee",
+      });
+    });
+
+    it("checks through transient errors until the deadline, then stalls", async () => {
       vi.useFakeTimers({ now: new Date("2026-12-02T10:00:10Z") });
-      const { issuer, calls } = api(errorAnswer(500, "INTERNAL_ERROR"));
-      await expect(issuer.wait(pending)).rejects.toBeInstanceOf(IssuerApiError);
-      expect(calls).toHaveLength(1);
+      const { issuer, calls } = api(errorAnswer(503, "SERVICE_UNAVAILABLE"));
+      const waiting = issuer.wait(pending, {
+        intervalMs: 1000,
+        timeoutMs: 2500,
+      });
+      await vi.advanceTimersByTimeAsync(10000);
+      expect(await waiting).toEqual({ status: "stalled" });
+      expect(calls).toHaveLength(4);
     });
   });
 });

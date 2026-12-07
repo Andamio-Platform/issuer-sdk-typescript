@@ -47,11 +47,13 @@ export type AccountResult =
   | { status: "created"; pending: AccountPending }
   | { status: "unknown"; pending: AccountPending };
 
-/** Whether a write has landed in the caller's activity or account list. */
-export type Settlement = "landed" | "pending";
+/** A write's status in the caller's activity or account list. `landed` has the matched row's transaction hash, when the row has one. */
+export type CheckResult =
+  { status: "landed"; tx_hash?: string } | { status: "pending" };
 
 /** The end of a wait: the write landed, or the wait gave up first. */
-export type WaitResult = "landed" | "stalled";
+export type WaitResult =
+  { status: "landed"; tx_hash?: string } | { status: "stalled" };
 
 export interface WaitOptions {
   /** Time between checks, in milliseconds: finite and above 0. Defaults to 5 s. */
@@ -84,6 +86,13 @@ const isApiError = (error: unknown, status: number, code?: string): boolean =>
   error instanceof IssuerApiError &&
   error.status === status &&
   (code === undefined || error.code === code);
+
+/** Whether a failed check says nothing about the write: no answer, an unusable answer, a 5xx or a 429. */
+const isTransient = (error: unknown): boolean =>
+  error instanceof IssuerConnectionError ||
+  error instanceof IssuerResponseError ||
+  (error instanceof IssuerApiError &&
+    (error.status >= 500 || error.status === 429));
 
 /**
  * Whether a failed write may still have landed: no answer, an answer that
@@ -280,7 +289,7 @@ export function flows(transport: Transport, body: Body) {
   const check = async (
     pending: Pending,
     options?: RequestOptions,
-  ): Promise<Settlement> => {
+  ): Promise<CheckResult> => {
     const version: unknown = (pending as { v?: unknown }).v;
     if (version !== 1) {
       throw new TypeError(
@@ -300,7 +309,9 @@ export function flows(transport: Transport, body: Body) {
           options,
         )
       ).data?.accounts;
-      return listed?.includes(pending.alias) ? "landed" : "pending";
+      return listed?.includes(pending.alias)
+        ? { status: "landed" }
+        : { status: "pending" };
     }
     const feed = body("issuer-v1-list-account-activity");
     let cursor: string | undefined;
@@ -315,15 +326,22 @@ export function flows(transport: Transport, body: Body) {
         options,
       );
       const items = page.data ?? [];
-      if (items.some((row) => isWrite(pending, row, since))) return "landed";
+      const match = items.find((row) => isWrite(pending, row, since));
+      if (match !== undefined) {
+        return match.tx_hash
+          ? { status: "landed", tx_hash: match.tx_hash }
+          : { status: "landed" };
+      }
       // A last row with no usable timestamp counts as older than `since`.
       const last = items[items.length - 1];
       const oldest = Date.parse(last?.timestamp ?? "");
       if (last === undefined || !Number.isFinite(oldest) || oldest < since) {
-        return "pending";
+        return { status: "pending" };
       }
       const next = page.meta?.pagination;
-      if (!next?.has_more || next.next_cursor === undefined) return "pending";
+      if (!next?.has_more || next.next_cursor === undefined) {
+        return { status: "pending" };
+      }
       cursor = next.next_cursor;
     }
   };
@@ -336,7 +354,7 @@ export function flows(transport: Transport, body: Body) {
     pending: Pending,
     ms: number,
     signal?: AbortSignal,
-  ): Promise<Settlement | undefined> => {
+  ): Promise<CheckResult | undefined> => {
     const bound = new AbortController();
     const timer = setTimeout(() => bound.abort(), ms);
     const onAbort = (): void => bound.abort(signal?.reason);
@@ -371,14 +389,21 @@ export function flows(transport: Transport, body: Body) {
     const deadline = Date.now() + timeoutMs;
     for (;;) {
       signal?.throwIfAborted();
-      const settled = await boundedCheck(
-        pending,
-        Math.max(deadline - Date.now(), 0),
-        signal,
-      );
-      if (settled === "landed") return "landed";
+      let checked: CheckResult | undefined;
+      try {
+        checked = await boundedCheck(
+          pending,
+          Math.max(deadline - Date.now(), 0),
+          signal,
+        );
+      } catch (error) {
+        if (signal?.aborted || !isTransient(error)) throw error;
+        // No answer about the write: check again after the interval.
+        checked = { status: "pending" };
+      }
+      if (checked?.status === "landed") return checked;
       const remaining = deadline - Date.now();
-      if (settled === undefined || remaining <= 0) return "stalled";
+      if (checked === undefined || remaining <= 0) return { status: "stalled" };
       await sleep(Math.min(intervalMs, remaining), signal);
     }
   };

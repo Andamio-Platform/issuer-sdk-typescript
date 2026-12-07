@@ -2,7 +2,7 @@ import type { IssuerMeta } from "./generated/contract.js";
 import {
   flows,
   type AccountResult,
-  type Settlement,
+  type CheckResult,
   type SubmitResult,
   type WaitOptions,
   type WaitResult,
@@ -130,14 +130,18 @@ export interface Issuer {
    * kind on the same course at or after `since`. So two such writes in flight
    * can match one landing. Submit gives a `tx_hash`, which removes the
    * ambiguity.
+   *
+   * `landed` carries the `tx_hash` of the row that matched, when the row has
+   * one. An account creation has none.
    */
-  check(pending: Pending, options?: RequestOptions): Promise<Settlement>;
+  check(pending: Pending, options?: RequestOptions): Promise<CheckResult>;
   /**
    * Calls `check` until the write lands or `timeoutMs` passes. The first check
-   * runs at once. A check still running at the deadline is cut short, and the
-   * wait returns `stalled`. Errors from `check` propagate. A non-positive or
-   * non-finite `intervalMs` or `timeoutMs` throws a `TypeError` before any
-   * request.
+   * runs at once. A transient error (no answer, an unusable answer, a 5xx or a
+   * 429) counts as a pending check: the wait checks again after `intervalMs`.
+   * Any other error propagates at once. A check still running at the deadline
+   * is cut short, and the wait returns `stalled`. A non-positive or non-finite
+   * `intervalMs` or `timeoutMs` throws a `TypeError` before any request.
    */
   wait(pending: Pending, options?: WaitOptions): Promise<WaitResult>;
   courses: {
