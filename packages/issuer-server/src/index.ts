@@ -1,16 +1,13 @@
 export { createIssuer } from "./client.js";
+export type { Build, Issuer, IssuerOptions, PagedMethod } from "./client.js";
 export type {
   AccountResult,
-  Build,
-  Issuer,
-  IssuerOptions,
-  PagedMethod,
   Settlement,
   SubmitRefusalCode,
   SubmitResult,
   WaitOptions,
   WaitResult,
-} from "./client.js";
+} from "./flows.js";
 export {
   IssuerApiError,
   IssuerConnectionError,

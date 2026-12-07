@@ -56,6 +56,9 @@ export type Pending =
 /** The activity `kind` a build's write shows as once its transaction lands. */
 export type PendingKind = Pending["kind"];
 
+/** A write that has a build: every pending kind but an account creation. */
+export type BuildPending = Exclude<Pending, AccountPending>;
+
 /** The server time of an answer, from its `Date` header, as ISO 8601. */
 export function serverTime(headers: Headers): string {
   const time = Date.parse(headers.get("Date") ?? "");
