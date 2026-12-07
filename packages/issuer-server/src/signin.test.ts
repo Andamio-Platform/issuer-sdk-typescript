@@ -586,20 +586,25 @@ describe("signIn.verify: input types and binding", () => {
 describe("signIn.verify: Ed25519 malleability and small-order keys", () => {
   const check = (proof: SignInProof) =>
     signIn.verify(proof, ISSUED, { network: "mainnet" });
-  // The 11 encodings of small-order Ed25519 points (8 canonical, 3 non-canonical
-  // aliases), each checked by decoding it and multiplying by the cofactor 8.
+  // The 14 encodings of small-order Ed25519 points: the 8 canonical ones, the 3
+  // aliases with y at or above the field prime, and the 3 points with x = 0
+  // given the sign bit. Each checked by decoding it and multiplying by the
+  // cofactor 8.
   const SMALL_ORDER = [
     "0000000000000000000000000000000000000000000000000000000000000000",
     "0000000000000000000000000000000000000000000000000000000000000080",
     "0100000000000000000000000000000000000000000000000000000000000000",
+    "0100000000000000000000000000000000000000000000000000000000000080",
     "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05",
     "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc85",
     "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a",
     "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac03fa",
     "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+    "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
     "edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
     "edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
     "eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+    "eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
   ];
   // The Ed25519 base point, and the group order L, as little-endian bytes.
   const BASE_POINT =
@@ -663,6 +668,7 @@ describe("signIn.verify: Ed25519 malleability and small-order keys", () => {
     });
   });
 
+  // Node's verifier refuses an S at or above L itself; this pins it.
   it("rejects S + L, a second encoding of a valid signature, as bad_signature", () => {
     const signer = keys();
     const header = addressBytes(

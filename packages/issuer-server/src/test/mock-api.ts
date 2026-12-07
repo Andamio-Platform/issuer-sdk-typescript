@@ -49,3 +49,19 @@ export function sent(call: { url: string; init: RequestInit } | undefined) {
         : undefined,
   };
 }
+
+export function errorAnswer(status: number, code: string): Answer {
+  return {
+    status,
+    body: { error: { code, message: `${code} happened` } },
+  };
+}
+
+/** A request that never answers. Like fetch, it rejects with the signal's reason once the signal aborts. */
+export function hangUntilAbort(init: RequestInit): Promise<never> {
+  const signal = init.signal;
+  if (signal?.aborted) return Promise.reject(signal.reason);
+  return new Promise((_, reject) => {
+    signal?.addEventListener("abort", () => reject(signal.reason));
+  });
+}

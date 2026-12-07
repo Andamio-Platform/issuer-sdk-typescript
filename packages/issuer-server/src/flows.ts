@@ -46,8 +46,8 @@ export type CheckResult = Landed | { status: "pending" };
 
 /**
  * The end of a wait. `landed` is a write that landed before the deadline.
- * `stalled` means the write was checked and not seen by then. When no check
- * got an answer, `wait` throws the last transient error instead.
+ * `stalled` means the last check, at the deadline, read the activity and did
+ * not find the write. When that check got no answer, `wait` throws instead.
  */
 export type WaitResult = Landed | { status: "stalled" };
 
@@ -56,9 +56,8 @@ export interface WaitOptions {
   intervalMs?: number;
   /**
    * How long to wait before giving up, in milliseconds: finite and above 0.
-   * Defaults to 10 min. The last check starts at the deadline with a budget
-   * of one `intervalMs`, so `wait` can return up to `intervalMs` after the
-   * timeout. A timeout shorter than the indexer's lag weakens the safety of
+   * Defaults to 10 min. Every check gets a budget of at least one
+   * `intervalMs`, so `wait` can return up to `intervalMs` after the timeout. A timeout shorter than the indexer's lag weakens the safety of
    * building again after `stalled`, because the write may land after the wait
    * gives up. Keep the default unless there is a reason.
    */
@@ -73,10 +72,13 @@ export interface Flows {
    * `POST /submit`: sends a signed transaction. Never throws for a status the
    * caller can act on: a refused or unknown write comes back as a result. A
    * submit that is `unknown` may still have landed: no answer, an answer that
-   * cannot be used, 409 ALREADY_SUBMITTED, 502 SUBMISSION_ERROR, a 502 or 504
-   * with no error code, or an abort of `signal` after the request was sent
-   * (the gateway's send outlives the call). A 503 means the API key could not
-   * be checked, so nothing was submitted: it throws. `check` the pending record
+   * cannot be used, 409 ALREADY_SUBMITTED, 502 SUBMISSION_ERROR, a 502, 503
+   * or 504 with no error code, or an abort of `signal` after the request was
+   * sent (the gateway's send outlives the call). A 503 SERVICE_UNAVAILABLE
+   * means the API key could not be checked, so nothing was submitted: it
+   * throws. A transaction too large for the network is refused before it is
+   * sent, as TRANSACTION_FAILED with `rebuild`: build it again with less
+   * content. `check` the pending record
    * before sending the transaction again.
    */
   submit(
@@ -109,10 +111,10 @@ export interface Flows {
    * Calls `check` until the write lands or `timeoutMs` passes. The first check
    * runs at once. A transient error (no answer, an unusable answer, a 5xx or a
    * 429) counts as a pending check: the wait checks again after `intervalMs`.
-   * Any other error propagates at once. If no check got an answer by the
-   * deadline and the last one failed transiently, the wait throws that error.
-   * A check still running past its budget is cut short, and the wait returns
-   * `stalled`. A non-positive or non-finite `intervalMs` or `timeoutMs` throws
+   * Any other error propagates at once. The last check, at the deadline,
+   * decides the result: `stalled` when it answered, or its error when it
+   * failed transiently. A check still running at the deadline is cut short and
+   * throws an `IssuerConnectionError`. A non-positive or non-finite `intervalMs` or `timeoutMs` throws
    * a `TypeError` before any request.
    */
   wait(pending: Pending, options?: WaitOptions): Promise<WaitResult>;
@@ -124,7 +126,8 @@ export interface Flows {
      * if it landed. `taken` is answered only after one more lookup, which
      * finds the alias if the create landed first. `alias` in `exists` is the
      * requested alias when listed, else the first account the address lists.
-     * A create that may have landed is `unknown`; a 503 still throws.
+     * A create that may have landed is `unknown`; a 503 SERVICE_UNAVAILABLE
+     * still throws.
      */
     getOrCreate(
       input: { address: string; alias: string },
@@ -133,6 +136,9 @@ export interface Flows {
   };
 }
 
+// Copies of facts the SDK cannot read: the network's maxTxSize protocol
+// parameter, which a governance vote can change, and the size of the sponsor's
+// witness, which the gateway adds before it sends. Neither is in `/config`.
 /** The largest signed transaction the network accepts, in bytes. */
 const MAX_TX_BYTES = 16384;
 /** The bytes the gateway adds to a signed transaction when it sends it: the sponsor's witness. */
@@ -165,8 +171,9 @@ const isTransient = (error: unknown): boolean =>
 
 /**
  * Whether a failed write may still have landed: no answer, an answer that
- * cannot be used, 409 ALREADY_SUBMITTED, 502 SUBMISSION_ERROR, a 502 or 504
- * with no error code (an answer from infrastructure in front of the gateway),
+ * cannot be used, 409 ALREADY_SUBMITTED, 502 SUBMISSION_ERROR, a 502, 503 or
+ * 504 with no error code (the gateway's own errors always carry one, so the
+ * answer came from infrastructure in front of it),
  * or an abort of the caller's `signal` after the request was sent (the gateway
  * sends on a context that outlives the call). A signal already aborted before
  * the request is thrown by the caller instead, and nothing is sent.
@@ -184,7 +191,7 @@ function mayHaveLanded(error: unknown, signal?: AbortSignal): boolean {
   return (
     error instanceof IssuerApiError &&
     error.code === null &&
-    (error.status === 502 || error.status === 504)
+    (error.status === 502 || error.status === 503 || error.status === 504)
   );
 }
 
@@ -270,9 +277,10 @@ export function flows(transport: Transport): Flows {
     options?: RequestOptions,
   ): Promise<SubmitResult> => {
     // Refused before anything is sent when the gateway would send more than
-    // the network accepts. `signedTx` is hex: two characters per byte.
+    // the network accepts, with the gateway's own answer to it. `signedTx` is
+    // hex: two characters per byte.
     if (signedTx.length / 2 + SPONSOR_WITNESS_BYTES > MAX_TX_BYTES) {
-      return { status: "refused", code: "TRANSACTION_FAILED", rebuild: false };
+      return { status: "refused", code: "TRANSACTION_FAILED", rebuild: true };
     }
     // Thrown before anything is sent: the write has not been submitted.
     options?.signal?.throwIfAborted();
@@ -432,14 +440,15 @@ export function flows(transport: Transport): Flows {
   };
 
   /**
-   * One check, cut short after `ms`: resolves `undefined` when the bound ends
-   * it first. A caller abort rejects with the caller's reason.
+   * One check, cut short after `ms`: rejects with an `IssuerConnectionError`
+   * when the bound ends it first. A caller abort rejects with the caller's
+   * reason.
    */
   const boundedCheck = async (
     pending: Pending,
     ms: number,
     signal?: AbortSignal,
-  ): Promise<CheckResult | undefined> => {
+  ): Promise<CheckResult> => {
     const bound = new AbortController();
     const timer = setTimeout(() => bound.abort(), ms);
     const onAbort = (): void => bound.abort(signal?.reason);
@@ -449,7 +458,10 @@ export function flows(transport: Transport): Flows {
     } catch (error) {
       if (signal?.aborted) throw signal.reason;
       if (bound.signal.aborted && error === bound.signal.reason) {
-        return undefined;
+        throw new IssuerConnectionError(
+          "wait: the check got no answer before the deadline",
+          { cause: error },
+        );
       }
       throw error;
     } finally {
@@ -472,30 +484,28 @@ export function flows(transport: Transport): Flows {
       }
     }
     const deadline = Date.now() + timeoutMs;
-    let answered = false;
-    let lastError: unknown;
     for (;;) {
       signal?.throwIfAborted();
-      let checked: CheckResult | undefined;
+      // Why this check said nothing about the write, when it did not.
+      let silent: unknown;
       try {
         // A check gets at least one interval, so the last one scheduled at the
-        // deadline still reads.
-        checked = await boundedCheck(
+        // deadline still reads. One still running at the deadline is cut short.
+        const checked = await boundedCheck(
           pending,
           Math.max(deadline - Date.now(), intervalMs),
           signal,
         );
-        if (checked !== undefined) answered = true;
+        if (checked.status === "landed") return checked;
       } catch (error) {
         if (signal?.aborted || !isTransient(error)) throw error;
-        // No answer about the write: check again after the interval.
-        lastError = error;
-        checked = { status: "pending" };
+        silent = error;
       }
-      if (checked?.status === "landed") return checked;
       const remaining = deadline - Date.now();
-      if (checked === undefined || remaining <= 0) {
-        if (!answered && lastError !== undefined) throw lastError;
+      if (remaining <= 0) {
+        // The last check decides: `stalled` only when it read the write's
+        // absence, never on an earlier answer.
+        if (silent !== undefined) throw silent;
         return { status: "stalled" };
       }
       await sleep(Math.min(intervalMs, remaining), signal);

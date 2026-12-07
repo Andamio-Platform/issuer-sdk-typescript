@@ -1,7 +1,8 @@
-// Golden CIP-8 proofs made by another implementation (the fixture's `generator`
-// names it), checked with `signIn.verify`, so a change on our side that breaks
-// wallet interop fails here. Ed25519 signing is deterministic: regenerating the
-// fixture with the same key and nonce gives the same bytes.
+// Golden CIP-8 proofs made by another implementation, checked with
+// `signIn.verify`, so a change on our side that breaks wallet interop fails
+// here. The fixture's `generator` names the implementation and the key that
+// made them. Ed25519 signing is deterministic, so that key and nonce always
+// give these bytes.
 import { readFileSync } from "node:fs";
 
 import { describe, expect, it } from "vitest";
@@ -43,6 +44,19 @@ describe("golden signData proofs against signIn.verify", () => {
       signIn.verify(proofOf(v), issuedFor(v), { network: v.network }),
     ).toEqual({ ok: true, address: v.address.toLowerCase() });
   });
+
+  it.each(vectors)(
+    "accepts the $name sent in uppercase, returned in lowercase",
+    (v) => {
+      expect(
+        signIn.verify(
+          { ...proofOf(v), address: v.address.toUpperCase() },
+          issuedFor(v),
+          { network: v.network },
+        ),
+      ).toEqual({ ok: true, address: v.address.toLowerCase() });
+    },
+  );
 
   it.each(vectors)("refuses the $name on the other network", (v) => {
     expect(

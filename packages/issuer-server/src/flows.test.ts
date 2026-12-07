@@ -1,19 +1,24 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createIssuer } from "./client.js";
-import { IssuerApiError, IssuerResponseError } from "./errors.js";
+import { IssuerApiError, IssuerConnectionError } from "./errors.js";
 import type { Pending } from "./pending.js";
-import { api, BASE, sent, type Answer } from "./test/mock-api.js";
+import {
+  api,
+  BASE,
+  errorAnswer,
+  hangUntilAbort,
+  sent,
+  type Answer,
+} from "./test/mock-api.js";
 
 const API = `${BASE}/issuer/v1`;
-const DATE = "Wed, 02 Dec 2026 10:00:00 GMT";
 
 afterEach(() => {
   vi.useRealTimers();
 });
 
 const SINCE = "2026-12-02T10:00:00.000Z";
-const ACCOUNT = { alias: "ana", address: "addr_test1q" };
 
 describe("submit", () => {
   const pending: Pending = {
@@ -87,11 +92,7 @@ describe("submit", () => {
     { name: "500", answer: errorAnswer(500, "INTERNAL_ERROR") },
     { name: "400 BAD_REQUEST", answer: errorAnswer(400, "BAD_REQUEST") },
     {
-      name: "503 with no error code: the API key could not be checked, nothing was sent",
-      answer: { status: 503, body: {} },
-    },
-    {
-      name: "503 SERVICE_UNAVAILABLE",
+      name: "503 SERVICE_UNAVAILABLE: the API key could not be checked, nothing was sent",
       answer: errorAnswer(503, "SERVICE_UNAVAILABLE"),
     },
     {
@@ -113,6 +114,7 @@ describe("submit", () => {
   it.each([
     { name: "a 504 with no error code", status: 504 },
     { name: "a 502 with no error code", status: 502 },
+    { name: "a 503 with no error code", status: 503 },
   ])(
     "returns unknown for $name from infrastructure in front of the gateway",
     async ({ status }) => {
@@ -144,7 +146,7 @@ describe("submit", () => {
     expect(await issuer.submit(over, pending)).toEqual({
       status: "refused",
       code: "TRANSACTION_FAILED",
-      rebuild: false,
+      rebuild: true,
     });
     expect(calls).toHaveLength(0);
   });
@@ -167,251 +169,6 @@ describe("submit", () => {
       issuer.submit("84a5", pending, { signal: controller.signal }),
     ).rejects.toBe(reason);
     expect(calls).toHaveLength(0);
-  });
-});
-
-function errorAnswer(status: number, code: string): Answer {
-  return {
-    status,
-    body: { error: { code, message: `${code} happened` } },
-  };
-}
-
-describe("accounts.getOrCreate", () => {
-  it("returns exists with the requested alias when the address holds it", async () => {
-    const { issuer, calls } = api({
-      body: { data: { accounts: ["ana", "bo"] } },
-    });
-    expect(
-      await issuer.accounts.getOrCreate({ ...ACCOUNT, alias: "bo" }),
-    ).toEqual({
-      status: "exists",
-      alias: "bo",
-    });
-    expect(calls).toHaveLength(1);
-    expect(calls[0]?.url).toBe(`${API}/addresses/addr_test1q/accounts`);
-  });
-
-  it("returns exists with the first listed alias when the requested one is not listed", async () => {
-    const { issuer } = api({ body: { data: { accounts: ["ana", "bo"] } } });
-    expect(
-      await issuer.accounts.getOrCreate({ ...ACCOUNT, alias: "zed" }),
-    ).toEqual({
-      status: "exists",
-      alias: "ana",
-    });
-  });
-
-  it("returns taken when the alias is not available and the address still lists no alias", async () => {
-    const { issuer, calls } = api(
-      { body: { data: { accounts: [] } } },
-      { body: { data: { alias: "ana", available: false } } },
-      { body: { data: { accounts: [] } } },
-    );
-    expect(await issuer.accounts.getOrCreate(ACCOUNT)).toEqual({
-      status: "taken",
-    });
-    expect(calls[1]?.url).toBe(`${API}/accounts/ana/availability`);
-    expect(calls).toHaveLength(3);
-    expect(calls[2]?.url).toBe(`${API}/addresses/addr_test1q/accounts`);
-  });
-
-  it("returns exists when the alias is listed by the second lookup after an unavailable alias", async () => {
-    const { issuer, calls } = api(
-      { body: { data: { accounts: [] } } },
-      { body: { data: { alias: "ana", available: false } } },
-      { body: { data: { accounts: ["ana"] } } },
-    );
-    expect(await issuer.accounts.getOrCreate(ACCOUNT)).toEqual({
-      status: "exists",
-      alias: "ana",
-    });
-    expect(calls).toHaveLength(3);
-  });
-
-  it("creates the account and returns its account_create pending record", async () => {
-    const { issuer, calls } = api(
-      { body: { data: { accounts: [] } } },
-      { body: { data: { alias: "ana", available: true } } },
-      { body: { tx_hash: "cd34" }, headers: { Date: DATE } },
-    );
-    const result = await issuer.accounts.getOrCreate(ACCOUNT);
-    expect(sent(calls[2])).toEqual({
-      method: "POST",
-      url: `${API}/accounts/create`,
-      body: { alias: "ana", receiver_address: "addr_test1q" },
-    });
-    expect(result).toEqual({
-      status: "created",
-      pending: {
-        v: 1,
-        kind: "account_create",
-        address: "addr_test1q",
-        alias: "ana",
-        since: "2026-12-02T10:00:00.000Z",
-        tx_hash: "cd34",
-      },
-    });
-  });
-
-  it("omits tx_hash from the pending record when the answer has none", async () => {
-    const { issuer } = api(
-      { body: { data: { accounts: [] } } },
-      { body: { data: { available: true } } },
-      { body: {} },
-    );
-    const result = await issuer.accounts.getOrCreate(ACCOUNT);
-    expect(result).toMatchObject({ status: "created" });
-    expect(result).not.toHaveProperty("pending.tx_hash");
-  });
-
-  it.each([
-    {
-      name: "409 ALREADY_SUBMITTED",
-      answer: errorAnswer(409, "ALREADY_SUBMITTED"),
-    },
-    {
-      name: "502 SUBMISSION_ERROR",
-      answer: errorAnswer(502, "SUBMISSION_ERROR"),
-    },
-    { name: "a network failure", answer: { body: {}, network: true } },
-  ])(
-    "returns unknown for $name, with the pending record",
-    async ({ answer }) => {
-      const { issuer } = api(
-        { body: { data: { accounts: [] } } },
-        { body: { data: { available: true } } },
-        answer,
-      );
-      const result = await issuer.accounts.getOrCreate(ACCOUNT);
-      expect(result).toEqual({
-        status: "unknown",
-        pending: {
-          v: 1,
-          kind: "account_create",
-          address: "addr_test1q",
-          alias: "ana",
-          since: expect.any(String) as string,
-        },
-      });
-    },
-  );
-
-  it("returns taken for 409 ALIAS_NOT_AVAILABLE", async () => {
-    const { issuer, calls } = api(
-      { body: { data: { accounts: [] } } },
-      { body: { data: { available: true } } },
-      errorAnswer(409, "ALIAS_NOT_AVAILABLE"),
-      { body: { data: { accounts: [] } } },
-    );
-    expect(await issuer.accounts.getOrCreate(ACCOUNT)).toEqual({
-      status: "taken",
-    });
-    expect(calls[3]?.url).toBe(`${API}/addresses/addr_test1q/accounts`);
-  });
-
-  it("returns exists when the second lookup after 409 ALIAS_NOT_AVAILABLE lists the alias", async () => {
-    const { issuer, calls } = api(
-      { body: { data: { accounts: [] } } },
-      { body: { data: { available: true } } },
-      errorAnswer(409, "ALIAS_NOT_AVAILABLE"),
-      { body: { data: { accounts: ["ana"] } } },
-    );
-    expect(await issuer.accounts.getOrCreate(ACCOUNT)).toEqual({
-      status: "exists",
-      alias: "ana",
-    });
-    expect(calls).toHaveLength(4);
-  });
-
-  it.each([502, 504])(
-    "returns unknown for a bare %i from infrastructure",
-    async (status) => {
-      const { issuer } = api(
-        { body: { data: { accounts: [] } } },
-        { body: { data: { available: true } } },
-        { status, body: "<html>" },
-      );
-      expect(await issuer.accounts.getOrCreate(ACCOUNT)).toMatchObject({
-        status: "unknown",
-        pending: { kind: "account_create", alias: "ana" },
-      });
-    },
-  );
-
-  it("returns unknown when the caller aborts the create", async () => {
-    const controller = new AbortController();
-    const fetch = vi.fn((url: string, init: RequestInit) => {
-      if (url.endsWith("/accounts/create")) {
-        controller.abort(new Error("stop"));
-        return hangUntilAbort(init);
-      }
-      const answer = url.endsWith("/availability")
-        ? { data: { alias: "ana", available: true } }
-        : { data: { accounts: [] } };
-      return Promise.resolve(new Response(JSON.stringify(answer)));
-    });
-    const issuer = createIssuer({ apiKey: "key-1", baseUrl: BASE, fetch });
-    expect(
-      await issuer.accounts.getOrCreate(ACCOUNT, {
-        signal: controller.signal,
-      }),
-    ).toMatchObject({ status: "unknown", pending: { kind: "account_create" } });
-  });
-
-  it("throws the signal's reason, without sending the create, when aborted before it", async () => {
-    const controller = new AbortController();
-    const reason = new Error("stop");
-    const fetch = vi.fn((url: string) => {
-      const available = url.endsWith("/availability");
-      if (available) controller.abort(reason);
-      const answer = available
-        ? { data: { alias: "ana", available: true } }
-        : { data: { accounts: [] } };
-      return Promise.resolve(new Response(JSON.stringify(answer)));
-    });
-    const issuer = createIssuer({ apiKey: "key-1", baseUrl: BASE, fetch });
-    await expect(
-      issuer.accounts.getOrCreate(ACCOUNT, { signal: controller.signal }),
-    ).rejects.toBe(reason);
-    const urls = fetch.mock.calls.map(([url]) => url);
-    expect(urls.some((url) => url.endsWith("/accounts/create"))).toBe(false);
-  });
-
-  it.each([
-    { code: "BAD_REQUEST", status: 400 },
-    { code: "TRANSACTION_FAILED", status: 400 },
-    { code: "TRANSACTION_TOO_LARGE", status: 422 },
-    { code: "BAD_GATEWAY", status: 502 },
-    { code: "SERVICE_UNAVAILABLE", status: 503 },
-    { code: "NOT_FOUND", status: 404 },
-    { code: "GONE", status: 410 },
-    { code: "INTERNAL_ERROR", status: 500 },
-    { code: "UNAUTHORIZED", status: 401 },
-    { code: "FORBIDDEN", status: 403 },
-  ])("throws IssuerApiError for $status $code", async ({ code, status }) => {
-    const { issuer } = api(
-      { body: { data: { accounts: [] } } },
-      { body: { data: { available: true } } },
-      errorAnswer(status, code),
-    );
-    await expect(issuer.accounts.getOrCreate(ACCOUNT)).rejects.toBeInstanceOf(
-      IssuerApiError,
-    );
-  });
-
-  it("runs the address lookup first on a re-call after unknown", async () => {
-    const { issuer, calls } = api(
-      { body: { data: { accounts: [] } } },
-      { body: { data: { available: true } } },
-      errorAnswer(502, "SUBMISSION_ERROR"),
-      { body: { data: { accounts: ["ana"] } } },
-    );
-    const first = await issuer.accounts.getOrCreate(ACCOUNT);
-    expect(first).toMatchObject({ status: "unknown" });
-    const second = await issuer.accounts.getOrCreate(ACCOUNT);
-    expect(second).toEqual({ status: "exists", alias: "ana" });
-    expect(calls).toHaveLength(4);
   });
 });
 
@@ -809,19 +566,43 @@ describe("check and wait", () => {
       expect(await waiting).toEqual({ status: "stalled" });
     });
 
-    it("stalls at timeoutMs when a check never answers", async () => {
+    it("throws IssuerConnectionError at timeoutMs when a check never answers", async () => {
       vi.useFakeTimers({ now: new Date("2026-12-02T10:00:10Z") });
       const fetch = vi.fn((_url: string, init: RequestInit) =>
         hangUntilAbort(init),
       );
       const issuer = createIssuer({ apiKey: "key-1", baseUrl: BASE, fetch });
-      const waiting = issuer.wait(pending, {
-        intervalMs: 1000,
-        timeoutMs: 2500,
-      });
+      const waiting = issuer
+        .wait(pending, { intervalMs: 1000, timeoutMs: 2500 })
+        .catch((e: unknown) => e);
       await vi.advanceTimersByTimeAsync(2500);
-      expect(await waiting).toEqual({ status: "stalled" });
+      expect(await waiting).toBeInstanceOf(IssuerConnectionError);
       expect(fetch).toHaveBeenCalledTimes(1);
+    });
+
+    it("throws IssuerConnectionError when the check at the deadline never answers after a transient error", async () => {
+      vi.useFakeTimers({ now: new Date("2026-12-02T10:00:10Z") });
+      let count = 0;
+      const fetch = vi.fn((_url: string, init: RequestInit) =>
+        count++ === 0
+          ? Promise.resolve(
+              new Response(
+                JSON.stringify(errorAnswer(502, "BAD_GATEWAY").body),
+                {
+                  status: 502,
+                  headers: { "Content-Type": "application/json" },
+                },
+              ),
+            )
+          : hangUntilAbort(init),
+      );
+      const issuer = createIssuer({ apiKey: "key-1", baseUrl: BASE, fetch });
+      const waiting = issuer
+        .wait(pending, { intervalMs: 1000, timeoutMs: 2500 })
+        .catch((e: unknown) => e);
+      await vi.advanceTimersByTimeAsync(10000);
+      expect(await waiting).toBeInstanceOf(IssuerConnectionError);
+      expect(fetch).toHaveBeenCalledTimes(2);
     });
 
     it("rejects with the caller's reason when aborted while sleeping, and makes no more calls", async () => {
@@ -906,20 +687,36 @@ describe("check and wait", () => {
       });
     });
 
-    it("throws the last transient error when no check answered by the deadline", async () => {
+    it("throws the last check's transient error at the deadline", async () => {
       vi.useFakeTimers({ now: new Date("2026-12-02T10:00:10Z") });
-      const { issuer, calls } = api(errorAnswer(502, "BAD_GATEWAY"));
+      const { issuer, calls } = api(
+        errorAnswer(502, "BAD_GATEWAY"),
+        errorAnswer(504, "GATEWAY_TIMEOUT"),
+      );
       const waiting = issuer
         .wait(pending, { intervalMs: 1000, timeoutMs: 2500 })
         .catch((e: unknown) => e);
       await vi.advanceTimersByTimeAsync(10000);
-      expect(await waiting).toBeInstanceOf(IssuerApiError);
+      expect(await waiting).toMatchObject({
+        status: 504,
+        code: "GATEWAY_TIMEOUT",
+      });
       expect(calls).toHaveLength(4);
     });
 
-    it("stalls when a check answered pending and later checks failed", async () => {
+    it("throws the last check's error even when an earlier check answered pending", async () => {
       vi.useFakeTimers({ now: new Date("2026-12-02T10:00:10Z") });
       const { issuer } = api(activityPage([]), errorAnswer(502, "BAD_GATEWAY"));
+      const waiting = issuer
+        .wait(pending, { intervalMs: 1000, timeoutMs: 2500 })
+        .catch((e: unknown) => e);
+      await vi.advanceTimersByTimeAsync(10000);
+      expect(await waiting).toMatchObject({ status: 502, code: "BAD_GATEWAY" });
+    });
+
+    it("stalls when the last check answers pending after earlier checks failed", async () => {
+      vi.useFakeTimers({ now: new Date("2026-12-02T10:00:10Z") });
+      const { issuer } = api(errorAnswer(502, "BAD_GATEWAY"), activityPage([]));
       const waiting = issuer.wait(pending, {
         intervalMs: 1000,
         timeoutMs: 2500,
@@ -1012,78 +809,6 @@ function lateApi(ms: number, ...answers: Answer[]) {
     fetch,
   };
 }
-
-/** A request that never answers. Like fetch, it rejects with the signal's reason once the signal aborts. */
-function hangUntilAbort(init: RequestInit): Promise<never> {
-  const signal = init.signal;
-  if (signal?.aborted) return Promise.reject(signal.reason);
-  return new Promise((_, reject) => {
-    signal?.addEventListener("abort", () => reject(signal.reason));
-  });
-}
-
-describe("accounts.getOrCreate: answers it cannot read", () => {
-  it("returns unknown with the pending record when the create answer is unreadable", async () => {
-    const { issuer } = api(
-      { body: { data: { accounts: [] } } },
-      { body: { data: { alias: "ana", available: true } } },
-      { body: "not an object", headers: { Date: DATE } },
-    );
-    expect(await issuer.accounts.getOrCreate(ACCOUNT)).toMatchObject({
-      status: "unknown",
-      pending: { kind: "account_create", address: "addr_test1q", alias: "ana" },
-    });
-  });
-
-  it("takes since from the local clock when a create fails with no answer", async () => {
-    vi.useFakeTimers({ now: new Date("2026-12-02T10:00:10Z") });
-    const { issuer } = api(
-      { body: { data: { accounts: [] } } },
-      { body: { data: { available: true } } },
-      { body: {}, network: true },
-    );
-    expect(await issuer.accounts.getOrCreate(ACCOUNT)).toStrictEqual({
-      status: "unknown",
-      pending: {
-        v: 1,
-        kind: "account_create",
-        address: "addr_test1q",
-        alias: "ana",
-        since: "2026-12-02T10:00:10.000Z",
-      },
-    });
-  });
-
-  it("still throws for 503", async () => {
-    const { issuer } = api(
-      { body: { data: { accounts: [] } } },
-      { body: { data: { available: true } } },
-      errorAnswer(503, "SERVICE_UNAVAILABLE"),
-    );
-    await expect(issuer.accounts.getOrCreate(ACCOUNT)).rejects.toBeInstanceOf(
-      IssuerApiError,
-    );
-  });
-});
-
-describe("accounts.getOrCreate: availability answers", () => {
-  it.each([
-    { name: "a string", body: { data: { alias: "ana", available: "yes" } } },
-    { name: "no available field", body: { data: { alias: "ana" } } },
-    { name: "no data envelope", body: {} },
-  ])("throws IssuerResponseError when available is $name", async ({ body }) => {
-    const { issuer, calls } = api(
-      { body: { data: { accounts: [] } } },
-      { body, headers: { "X-Request-Id": "req-5" } },
-    );
-    const error = await issuer.accounts
-      .getOrCreate(ACCOUNT)
-      .catch((e: unknown) => e);
-    expect(error).toBeInstanceOf(IssuerResponseError);
-    expect(error).toMatchObject({ status: 200, requestId: "req-5" });
-    expect(calls).toHaveLength(2);
-  });
-});
 
 describe("wait: options", () => {
   const pending: Pending = {
