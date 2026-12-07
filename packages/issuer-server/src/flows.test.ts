@@ -152,6 +152,19 @@ describe("submit", () => {
     expect(calls).toHaveLength(0);
   });
 
+  it("throws the signal's reason for an oversized transaction when the signal is already aborted", async () => {
+    const { issuer, calls } = api({ body: { tx_hash: "ab12" } });
+    const controller = new AbortController();
+    const reason = new Error("stop");
+    controller.abort(reason);
+    await expect(
+      issuer.submit("00".repeat(16284), pending, {
+        signal: controller.signal,
+      }),
+    ).rejects.toBe(reason);
+    expect(calls).toHaveLength(0);
+  });
+
   it("sends a transaction at the size limit", async () => {
     const { issuer, calls } = api({ body: { tx_hash: "ab12" } });
     const atLimit = "00".repeat(16283);
@@ -610,6 +623,35 @@ describe("check and wait", () => {
       expect(fetch).toHaveBeenCalledTimes(4);
     });
 
+    it("throws IssuerConnectionError when the budget ends while the answer's body is read", async () => {
+      vi.useFakeTimers({ now: new Date("2026-12-02T10:00:10Z") });
+      // The status arrives; the body never does. Like fetch, the body fails
+      // with the signal's reason once the signal aborts.
+      const fetch = vi.fn((_url: string, init: RequestInit) => {
+        const signal = init.signal;
+        const body = new ReadableStream<Uint8Array>({
+          start(controller) {
+            signal?.addEventListener("abort", () =>
+              controller.error(signal.reason),
+            );
+          },
+        });
+        return Promise.resolve(
+          new Response(body, {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          }),
+        );
+      });
+      const issuer = createIssuer({ apiKey: "key-1", baseUrl: BASE, fetch });
+      const waiting = issuer
+        .wait(pending, { intervalMs: 1000, timeoutMs: 2500 })
+        .catch((e: unknown) => e);
+      await vi.advanceTimersByTimeAsync(2500);
+      expectNoAnswer(await waiting);
+      expect(fetch).toHaveBeenCalledTimes(1);
+    });
+
     it("cuts a check short when its budget of one interval ends, not at the deadline", async () => {
       vi.useFakeTimers({ now: new Date("2026-12-02T10:00:10Z") });
       // Checks at 0 and 1000 answer; the one at 2000 hangs, with a budget of
@@ -886,9 +928,27 @@ describe("wait: options", () => {
     },
     { name: "intervalMs above 2147483647", options: { intervalMs: 2 ** 31 } },
     { name: "timeoutMs above 2147483647", options: { timeoutMs: 2 ** 31 } },
+    {
+      name: "timeoutMs as a string",
+      options: { timeoutMs: "600000" as unknown as number },
+    },
+    {
+      name: "intervalMs as a string",
+      options: { intervalMs: "5000" as unknown as number },
+    },
   ])("throws a TypeError before any read for $name", async ({ options }) => {
     const { issuer, calls } = api(activityPage([]));
     await expect(issuer.wait(pending, options)).rejects.toThrow(TypeError);
     expect(calls).toHaveLength(0);
+  });
+
+  it("accepts 2147483647 for both options", async () => {
+    const { issuer } = api(activityPage([item({ kind: "course_create" })]));
+    expect(
+      await issuer.wait(pending, {
+        intervalMs: 2147483647,
+        timeoutMs: 2147483647,
+      }),
+    ).toEqual({ status: "landed" });
   });
 });

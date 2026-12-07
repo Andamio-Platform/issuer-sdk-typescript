@@ -289,6 +289,8 @@ export function flows(transport: Transport): Flows {
     pending: Pending,
     options?: RequestOptions,
   ): Promise<SubmitResult> => {
+    // Thrown before anything is sent: the write has not been submitted.
+    options?.signal?.throwIfAborted();
     // Refused before anything is sent when the gateway would send more than
     // the network accepts, with the gateway's own answer to it. `signedTx` is
     // hex: two characters per byte.
@@ -296,8 +298,6 @@ export function flows(transport: Transport): Flows {
       const [, code, rebuild] = TRANSACTION_FAILED;
       return { status: "refused", code, rebuild };
     }
-    // Thrown before anything is sent: the write has not been submitted.
-    options?.signal?.throwIfAborted();
     let answer: { tx_hash?: unknown };
     try {
       answer = await body("issuer-v1-submit")({ tx: signedTx }, options);
@@ -493,13 +493,14 @@ export function flows(transport: Transport): Flows {
       ["intervalMs", intervalMs],
       ["timeoutMs", timeoutMs],
     ] as const) {
-      if (!(value > 0 && value <= MAX_TIMER_MS)) {
+      if (typeof value !== "number" || !(value > 0 && value <= MAX_TIMER_MS)) {
         throw new TypeError(
           `${name} must be a number above 0 and at most ${MAX_TIMER_MS}`,
         );
       }
     }
-    const deadline = Date.now() + timeoutMs;
+    // A clock that never jumps: a wall-clock step would move the deadline.
+    const deadline = performance.now() + timeoutMs;
     for (;;) {
       signal?.throwIfAborted();
       // Why this check said nothing about the write, when it did not.
@@ -510,7 +511,7 @@ export function flows(transport: Transport): Flows {
         // when its budget ends is cut short.
         const checked = await boundedCheck(
           pending,
-          Math.max(deadline - Date.now(), intervalMs),
+          Math.max(deadline - performance.now(), intervalMs),
           signal,
         );
         if (checked.status === "landed") return checked;
@@ -518,7 +519,7 @@ export function flows(transport: Transport): Flows {
         if (signal?.aborted || !isTransient(error)) throw error;
         silent = error;
       }
-      const remaining = deadline - Date.now();
+      const remaining = deadline - performance.now();
       if (remaining <= 0) {
         // The last check decides: `stalled` only when it read the write's
         // absence, never on an earlier answer.
