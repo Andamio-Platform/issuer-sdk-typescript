@@ -34,7 +34,7 @@ When the contract gains an operation:
 2. Add the operation to `operations` in
    `packages/issuer-server/src/operations.ts`. `operations.test.ts` fails until
    its id, method, path and query names match the contract.
-3. Add its method to `Issuer` and `client()` in
+3. Add its method to `Issuer` and `createIssuer` in
    `packages/issuer-server/src/client.ts`, and a case to `cases` in
    `client.test.ts`, which fails until every operation has a method.
 4. Export any new model from `packages/issuer-server/src/index.ts`

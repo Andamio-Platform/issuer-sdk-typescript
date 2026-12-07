@@ -53,7 +53,6 @@ describe("submit", () => {
       name: "502 SUBMISSION_ERROR",
       answer: errorAnswer(502, "SUBMISSION_ERROR"),
     },
-    { name: "503 without a code", answer: { status: 503, body: {} } },
     { name: "a network failure", answer: { body: {}, network: true } },
   ])(
     "returns unknown with the pending unchanged for $name",
@@ -87,6 +86,14 @@ describe("submit", () => {
   it.each([
     { name: "500", answer: errorAnswer(500, "INTERNAL_ERROR") },
     { name: "400 BAD_REQUEST", answer: errorAnswer(400, "BAD_REQUEST") },
+    {
+      name: "503 with no error code: the API key could not be checked, nothing was sent",
+      answer: { status: 503, body: {} },
+    },
+    {
+      name: "503 SERVICE_UNAVAILABLE",
+      answer: errorAnswer(503, "SERVICE_UNAVAILABLE"),
+    },
     {
       name: "400 MISSING_SIGNATURE",
       answer: errorAnswer(400, "MISSING_SIGNATURE"),
@@ -128,6 +135,38 @@ describe("submit", () => {
     });
     controller.abort(new Error("stop"));
     expect(await sending).toEqual({ status: "unknown", pending });
+  });
+
+  it("refuses a transaction the gateway would send over the size limit, without a request", async () => {
+    const { issuer, calls } = api({ body: { tx_hash: "ab12" } });
+    // 16384 - 101 bytes is the largest that the gateway sends with its witness.
+    const over = "00".repeat(16284);
+    expect(await issuer.submit(over, pending)).toEqual({
+      status: "refused",
+      code: "TRANSACTION_FAILED",
+      rebuild: false,
+    });
+    expect(calls).toHaveLength(0);
+  });
+
+  it("sends a transaction at the size limit", async () => {
+    const { issuer, calls } = api({ body: { tx_hash: "ab12" } });
+    const atLimit = "00".repeat(16283);
+    expect(await issuer.submit(atLimit, pending)).toMatchObject({
+      status: "submitted",
+    });
+    expect(calls).toHaveLength(1);
+  });
+
+  it("throws the signal's reason, without sending, when the signal is already aborted", async () => {
+    const { issuer, calls } = api({ body: { tx_hash: "ab12" } });
+    const controller = new AbortController();
+    const reason = new Error("stop");
+    controller.abort(reason);
+    await expect(
+      issuer.submit("84a5", pending, { signal: controller.signal }),
+    ).rejects.toBe(reason);
+    expect(calls).toHaveLength(0);
   });
 });
 
@@ -320,6 +359,25 @@ describe("accounts.getOrCreate", () => {
     ).toMatchObject({ status: "unknown", pending: { kind: "account_create" } });
   });
 
+  it("throws the signal's reason, without sending the create, when aborted before it", async () => {
+    const controller = new AbortController();
+    const reason = new Error("stop");
+    const fetch = vi.fn((url: string) => {
+      const available = url.endsWith("/availability");
+      if (available) controller.abort(reason);
+      const answer = available
+        ? { data: { alias: "ana", available: true } }
+        : { data: { accounts: [] } };
+      return Promise.resolve(new Response(JSON.stringify(answer)));
+    });
+    const issuer = createIssuer({ apiKey: "key-1", baseUrl: BASE, fetch });
+    await expect(
+      issuer.accounts.getOrCreate(ACCOUNT, { signal: controller.signal }),
+    ).rejects.toBe(reason);
+    const urls = fetch.mock.calls.map(([url]) => url);
+    expect(urls.some((url) => url.endsWith("/accounts/create"))).toBe(false);
+  });
+
   it.each([
     { code: "BAD_REQUEST", status: 400 },
     { code: "TRANSACTION_FAILED", status: 400 },
@@ -376,6 +434,14 @@ describe("check and wait", () => {
     it("is pending while the address does not list the alias", async () => {
       const { issuer } = api({ body: { data: { accounts: [] } } });
       expect(await issuer.check(pending)).toEqual({ status: "pending" });
+    });
+
+    it("carries the pending record's tx_hash once it lands", async () => {
+      const { issuer } = api({ body: { data: { accounts: ["ana"] } } });
+      expect(await issuer.check({ ...pending, tx_hash: "cc" })).toStrictEqual({
+        status: "landed",
+        tx_hash: "cc",
+      });
     });
   });
 
@@ -576,13 +642,45 @@ describe("check and wait", () => {
       });
     });
 
-    it("returns the tx_hash of the matched row when the pending record has none", async () => {
+    it("does not report the hash of a row matched without a pending hash", async () => {
       const { issuer } = api(
         activityPage([item({ kind: "course_create", tx_hash: "ee" })]),
       );
       expect(
         await issuer.check({ ...base, kind: "course_create" }),
-      ).toStrictEqual({ status: "landed", tx_hash: "ee" });
+      ).toStrictEqual({ status: "landed" });
+    });
+
+    it("ignores another same-kind write's hash when the pending record has none", async () => {
+      const { issuer } = api(
+        activityPage([
+          item({ kind: "course_create", timestamp: "2026-12-02T10:00:05Z" }),
+          item({
+            kind: "course_create",
+            tx_hash: "bb",
+            timestamp: "2026-12-02T10:00:06Z",
+          }),
+        ]),
+      );
+      expect(
+        await issuer.check({ ...base, kind: "course_create" }),
+      ).toStrictEqual({ status: "landed" });
+    });
+
+    it("matches a row by tx_hash alone, ignoring its actor and time", async () => {
+      const { issuer } = api(
+        activityPage([
+          item({
+            kind: "course_create",
+            tx_hash: "ab",
+            actor: "bo",
+            timestamp: "2026-12-02T09:00:00Z",
+          }),
+        ]),
+      );
+      expect(
+        await issuer.check({ ...base, kind: "course_create", tx_hash: "ab" }),
+      ).toStrictEqual({ status: "landed", tx_hash: "ab" });
     });
 
     it("pages with the cursor until it finds the write", async () => {
@@ -697,7 +795,7 @@ describe("check and wait", () => {
       expect(await waiting).toEqual({ status: "stalled" });
     });
 
-    it("checks three times before 2500 ms, then four times and stalls at it", async () => {
+    it("checks three times before 2500 ms, then a fourth at the deadline", async () => {
       vi.useFakeTimers({ now: new Date("2026-12-02T10:00:10Z") });
       const { issuer, calls } = api(activityPage([]));
       const waiting = issuer.wait(pending, {
@@ -707,8 +805,8 @@ describe("check and wait", () => {
       await vi.advanceTimersByTimeAsync(2499);
       expect(calls).toHaveLength(3);
       await vi.advanceTimersByTimeAsync(1);
-      expect(await waiting).toEqual({ status: "stalled" });
       expect(calls).toHaveLength(4);
+      expect(await waiting).toEqual({ status: "stalled" });
     });
 
     it("stalls at timeoutMs when a check never answers", async () => {
@@ -787,36 +885,83 @@ describe("check and wait", () => {
       { name: "a 429", answer: errorAnswer(429, "RATE_LIMITED") },
       { name: "an unusable 2xx", answer: { body: "not an object" } },
     ])("checks again after $name and returns landed", async ({ answer }) => {
+      vi.useFakeTimers({ now: new Date("2026-12-02T10:00:10Z") });
       const { issuer, calls } = api(
         answer,
         activityPage([item({ kind: "course_create" })]),
       );
-      expect(await issuer.wait(pending, { intervalMs: 1 })).toStrictEqual({
-        status: "landed",
-      });
+      const waiting = issuer.wait(pending, { intervalMs: 1000 });
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(await waiting).toStrictEqual({ status: "landed" });
       expect(calls).toHaveLength(2);
     });
 
-    it("returns the matched row's tx_hash", async () => {
+    it("returns the pending record's tx_hash when the write lands", async () => {
       const { issuer } = api(
         activityPage([item({ kind: "course_create", tx_hash: "ee" })]),
       );
-      expect(await issuer.wait(pending, { intervalMs: 1 })).toStrictEqual({
+      expect(await issuer.wait({ ...pending, tx_hash: "ee" })).toStrictEqual({
         status: "landed",
         tx_hash: "ee",
       });
     });
 
-    it("checks through transient errors until the deadline, then stalls", async () => {
+    it("throws the last transient error when no check answered by the deadline", async () => {
       vi.useFakeTimers({ now: new Date("2026-12-02T10:00:10Z") });
-      const { issuer, calls } = api(errorAnswer(503, "SERVICE_UNAVAILABLE"));
+      const { issuer, calls } = api(errorAnswer(502, "BAD_GATEWAY"));
+      const waiting = issuer
+        .wait(pending, { intervalMs: 1000, timeoutMs: 2500 })
+        .catch((e: unknown) => e);
+      await vi.advanceTimersByTimeAsync(10000);
+      expect(await waiting).toBeInstanceOf(IssuerApiError);
+      expect(calls).toHaveLength(4);
+    });
+
+    it("stalls when a check answered pending and later checks failed", async () => {
+      vi.useFakeTimers({ now: new Date("2026-12-02T10:00:10Z") });
+      const { issuer } = api(activityPage([]), errorAnswer(502, "BAD_GATEWAY"));
       const waiting = issuer.wait(pending, {
         intervalMs: 1000,
         timeoutMs: 2500,
       });
       await vi.advanceTimersByTimeAsync(10000);
       expect(await waiting).toEqual({ status: "stalled" });
-      expect(calls).toHaveLength(4);
+    });
+
+    it("lands on a write that lands during the final interval", async () => {
+      vi.useFakeTimers({ now: new Date("2026-12-02T10:00:10Z") });
+      const { issuer, fetch } = lateApi(
+        100,
+        activityPage([]),
+        activityPage([]),
+        activityPage([]),
+        activityPage([item({ kind: "course_create" })]),
+      );
+      const waiting = issuer.wait(pending, {
+        intervalMs: 1000,
+        timeoutMs: 2500,
+      });
+      await vi.advanceTimersByTimeAsync(10000);
+      expect(await waiting).toEqual({ status: "landed" });
+      expect(fetch).toHaveBeenCalledTimes(4);
+    });
+
+    it("runs the check at the deadline with a full interval, so it can return up to one interval late", async () => {
+      vi.useFakeTimers({ now: new Date("2026-12-02T10:00:10Z") });
+      const { issuer, fetch } = lateApi(100, activityPage([]));
+      let outcome: unknown;
+      const waiting = issuer.wait(pending, {
+        intervalMs: 1000,
+        timeoutMs: 2500,
+      });
+      void waiting.then((value) => {
+        outcome = value;
+      });
+      await vi.advanceTimersByTimeAsync(2500);
+      expect(fetch).toHaveBeenCalledTimes(4);
+      expect(outcome).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(100);
+      expect(await waiting).toEqual({ status: "stalled" });
     });
   });
 });
@@ -838,6 +983,36 @@ function item(fields: Record<string, unknown>): Record<string, unknown> {
   return { timestamp: "2026-12-02T10:00:05Z", actor: "ana", ...fields };
 }
 
+/** Answers each request after `ms`, as a network round trip does. Rejects with the signal's reason when it aborts. */
+function lateApi(ms: number, ...answers: Answer[]) {
+  let count = 0;
+  const fetch = vi.fn((_url: string, init: RequestInit) => {
+    const answer = answers[Math.min(count++, answers.length - 1)] ?? {
+      body: {},
+    };
+    return new Promise<Response>((resolve, reject) => {
+      const timer = setTimeout(
+        () =>
+          resolve(
+            new Response(JSON.stringify(answer.body), {
+              status: answer.status ?? 200,
+              headers: { "Content-Type": "application/json" },
+            }),
+          ),
+        ms,
+      );
+      init.signal?.addEventListener("abort", () => {
+        clearTimeout(timer);
+        reject(init.signal?.reason);
+      });
+    });
+  });
+  return {
+    issuer: createIssuer({ apiKey: "key-1", baseUrl: BASE, fetch }),
+    fetch,
+  };
+}
+
 /** A request that never answers. Like fetch, it rejects with the signal's reason once the signal aborts. */
 function hangUntilAbort(init: RequestInit): Promise<never> {
   const signal = init.signal;
@@ -857,6 +1032,25 @@ describe("accounts.getOrCreate: answers it cannot read", () => {
     expect(await issuer.accounts.getOrCreate(ACCOUNT)).toMatchObject({
       status: "unknown",
       pending: { kind: "account_create", address: "addr_test1q", alias: "ana" },
+    });
+  });
+
+  it("takes since from the local clock when a create fails with no answer", async () => {
+    vi.useFakeTimers({ now: new Date("2026-12-02T10:00:10Z") });
+    const { issuer } = api(
+      { body: { data: { accounts: [] } } },
+      { body: { data: { available: true } } },
+      { body: {}, network: true },
+    );
+    expect(await issuer.accounts.getOrCreate(ACCOUNT)).toStrictEqual({
+      status: "unknown",
+      pending: {
+        v: 1,
+        kind: "account_create",
+        address: "addr_test1q",
+        alias: "ana",
+        since: "2026-12-02T10:00:10.000Z",
+      },
     });
   });
 

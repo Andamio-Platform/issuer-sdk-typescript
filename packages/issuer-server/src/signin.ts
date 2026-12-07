@@ -60,6 +60,26 @@ const ADDRESS_LENGTH: Record<number, number> = { 0: 57, 2: 57, 6: 29 };
 const EDDSA = -8;
 const OKP = 1;
 const ED25519 = 6;
+// The order of the Ed25519 base point, 2^252 + 27742317777372353535851937790883648493.
+// A signature's S must be below it (RFC 8032, section 5.1.7).
+const GROUP_ORDER = (1n << 252n) + 27742317777372353535851937790883648493n;
+// Encodings of the small-order Ed25519 points: the 8 canonical ones, and the 3
+// non-canonical aliases (y at or above the field prime). A key that is one of
+// these makes forgeries easy, so it is refused. Each decodes to a point whose
+// order divides 8.
+const SMALL_ORDER_KEYS = new Set([
+  "0000000000000000000000000000000000000000000000000000000000000000",
+  "0000000000000000000000000000000000000000000000000000000000000080",
+  "0100000000000000000000000000000000000000000000000000000000000000",
+  "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05",
+  "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc85",
+  "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a",
+  "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac03fa",
+  "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+  "edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+  "edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+  "eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+]);
 
 /** Raised inside `verify` to stop at the first failed check. */
 class Rejected extends Error {
@@ -254,6 +274,17 @@ function checkProof(
   if (key.has(-1) && key.get(-1) !== ED25519) reject("malformed");
   const publicBytes = key.get(-2);
   if (!isBytes(publicBytes) || publicBytes.length !== 32) reject("malformed");
+  if (SMALL_ORDER_KEYS.has(Buffer.from(publicBytes).toString("hex"))) {
+    reject("malformed");
+  }
+
+  // S is little-endian. Node's verifier accepts S + L as well, so a second
+  // encoding of the same signature would pass without this check.
+  const scalar = [...signature.subarray(32)].reduceRight(
+    (acc, byte) => (acc << 8n) | BigInt(byte),
+    0n,
+  );
+  if (scalar >= GROUP_ORDER) reject("bad_signature");
 
   const publicKey = publicKeyOf(publicBytes);
   const sigStructure = encode([

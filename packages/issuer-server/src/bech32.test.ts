@@ -25,11 +25,32 @@ describe("bech32Decode", () => {
   it.each([
     { name: "a bad checksum", value: "A12UEL5M" },
     { name: "mixed case", value: "A12uEL5L" },
-    { name: "no separator", value: "a12uel5l1" },
-    { name: "a character outside the alphabet", value: "a1b2" },
-    { name: "an empty data part shorter than the checksum", value: "a1xyz" },
+    { name: "no separator", value: "abcdefgh" },
+    { name: "an empty human-readable part", value: "1xyzxyzxyzxyzxyz" },
+    { name: "a data part shorter than the checksum", value: "a1xyz" },
   ])("rejects $name", ({ value }) => {
     expect(bech32Decode(value)).toBeUndefined();
+  });
+
+  it.each(["b", "i", "o"])(
+    "rejects a data character outside the alphabet (%s) at full length",
+    (letter) => {
+      const valid = bech32Encode("addr_test", Uint8Array.of(1, 2, 3, 4, 5, 6));
+      const index = "addr_test1".length;
+      const invalid = valid.slice(0, index) + letter + valid.slice(index + 1);
+      expect(bech32Decode(valid)?.hrp).toBe("addr_test");
+      expect(bech32Decode(invalid)).toBeUndefined();
+    },
+  );
+
+  it.each([
+    { name: "a space", hrp: " " },
+    { name: "DEL", hrp: "a\x7fb" },
+    { name: "a control character", hrp: "a\x01b" },
+  ])("rejects a human-readable part with $name", ({ hrp }) => {
+    // The checksum is valid, so only the human-readable part is refused.
+    const text = bech32Encode(hrp, Uint8Array.of(1, 2, 3, 4, 5, 6));
+    expect(bech32Decode(text)).toBeUndefined();
   });
 
   it("round-trips arbitrary bytes through bech32Encode", () => {

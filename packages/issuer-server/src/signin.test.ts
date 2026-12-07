@@ -227,19 +227,17 @@ describe("signIn.verify: rejects", () => {
   const check = (proof: SignInProof, issued = ISSUED, network = "mainnet") =>
     signIn.verify(proof, issued, { network: network as "mainnet" });
 
-  it.each([
-    { value: true },
-    { value: 0 },
-    { value: "false" },
-    { value: null },
-  ])("malformed: an unprotected hashed of $value", ({ value }) => {
-    const proof = prove({
-      signer,
-      header,
-      unprotected: new Map([["hashed", value]]),
-    });
-    expect(check(proof)).toEqual({ ok: false, reason: "malformed" });
-  });
+  it.each([{ value: true }, { value: 0 }, { value: "false" }, { value: null }])(
+    "malformed: an unprotected hashed of $value",
+    ({ value }) => {
+      const proof = prove({
+        signer,
+        header,
+        unprotected: new Map([["hashed", value]]),
+      });
+      expect(check(proof)).toEqual({ ok: false, reason: "malformed" });
+    },
+  );
 
   it("malformed: a type 0 address of 29 bytes, correctly signed", () => {
     const proof = prove({ signer, header: addressBytes(0, 1, payment) });
@@ -544,7 +542,11 @@ describe("signIn.verify: input types and binding", () => {
     {
       name: "undefined options",
       run: () =>
-        signIn.verify(proof, ISSUED, undefined as unknown as { network: "mainnet" }),
+        signIn.verify(
+          proof,
+          ISSUED,
+          undefined as unknown as { network: "mainnet" },
+        ),
     },
   ])("malformed, not a throw, for $name", ({ run }) => {
     expect(run()).toEqual({ ok: false, reason: "malformed" });
@@ -579,4 +581,133 @@ describe("signIn.verify: input types and binding", () => {
       reason: "nonce_mismatch",
     });
   });
+});
+
+describe("signIn.verify: Ed25519 malleability and small-order keys", () => {
+  const check = (proof: SignInProof) =>
+    signIn.verify(proof, ISSUED, { network: "mainnet" });
+  // The 11 encodings of small-order Ed25519 points (8 canonical, 3 non-canonical
+  // aliases), each checked by decoding it and multiplying by the cofactor 8.
+  const SMALL_ORDER = [
+    "0000000000000000000000000000000000000000000000000000000000000000",
+    "0000000000000000000000000000000000000000000000000000000000000080",
+    "0100000000000000000000000000000000000000000000000000000000000000",
+    "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05",
+    "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc85",
+    "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a",
+    "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac03fa",
+    "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+    "edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+    "edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+    "eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+  ];
+  // The Ed25519 base point, and the group order L, as little-endian bytes.
+  const BASE_POINT =
+    "5866666666666666666666666666666666666666666666666666666666666666";
+  const GROUP_ORDER = (1n << 252n) + 27742317777372353535851937790883648493n;
+
+  /** A proof with the given key and signature bytes, not signed by anyone. */
+  function unsigned(
+    publicBytes: Uint8Array,
+    signature: Uint8Array,
+  ): SignInProof {
+    const header = addressBytes(
+      0,
+      1,
+      paymentHash(publicBytes),
+      new Uint8Array(28).fill(7),
+    );
+    const protectedBytes = encode(
+      new Map<number | string, unknown>([
+        [1, -8],
+        ["address", header],
+      ]),
+    );
+    const sign1 = encode([
+      protectedBytes,
+      new Map(),
+      utf8(NONCE),
+      Uint8Array.from(signature),
+    ]);
+    const coseKey = encode(
+      new Map<number, unknown>([
+        [1, 1],
+        [-1, 6],
+        [-2, publicBytes],
+      ]),
+    );
+    return {
+      address: bech32(header),
+      signature: hex(sign1),
+      key: hex(coseKey),
+    };
+  }
+
+  const fromHex = (text: string) => Uint8Array.from(Buffer.from(text, "hex"));
+  const littleEndian = (value: bigint) =>
+    Uint8Array.from(
+      Buffer.from(value.toString(16).padStart(64, "0"), "hex").reverse(),
+    );
+
+  it("accepts a valid signature as the baseline", () => {
+    const signer = keys();
+    const header = addressBytes(
+      0,
+      1,
+      paymentHash(signer.publicBytes),
+      new Uint8Array(28).fill(7),
+    );
+    expect(check(prove({ signer, header }))).toEqual({
+      ok: true,
+      address: bech32(header),
+    });
+  });
+
+  it("rejects S + L, a second encoding of a valid signature, as bad_signature", () => {
+    const signer = keys();
+    const header = addressBytes(
+      0,
+      1,
+      paymentHash(signer.publicBytes),
+      new Uint8Array(28).fill(7),
+    );
+    const proof = prove({ signer, header });
+    const bytes = Buffer.from(proof.signature, "hex");
+    const sig = Uint8Array.from(bytes.subarray(bytes.length - 64));
+    const scalar = BigInt(
+      "0x" + Buffer.from(sig.subarray(32)).reverse().toString("hex"),
+    );
+    expect(scalar).toBeLessThan(GROUP_ORDER);
+    sig.set(littleEndian(scalar + GROUP_ORDER), 32);
+    const malleated = Buffer.from(bytes);
+    malleated.set(sig, bytes.length - 64);
+    expect(check({ ...proof, signature: malleated.toString("hex") })).toEqual({
+      ok: false,
+      reason: "bad_signature",
+    });
+  });
+
+  it("rejects the identity key with R = base point and S = 1, as malformed", () => {
+    const identity = fromHex(SMALL_ORDER[2]!);
+    const signature = new Uint8Array(64);
+    signature.set(fromHex(BASE_POINT), 0);
+    signature[32] = 1;
+    expect(check(unsigned(identity, signature))).toEqual({
+      ok: false,
+      reason: "malformed",
+    });
+  });
+
+  it.each(SMALL_ORDER.map((key, index) => ({ index, key })))(
+    "rejects small-order key $index as malformed, whatever the signature",
+    ({ key }) => {
+      const signature = new Uint8Array(64);
+      signature.set(fromHex(BASE_POINT), 0);
+      signature[32] = 1;
+      expect(check(unsigned(fromHex(key), signature))).toEqual({
+        ok: false,
+        reason: "malformed",
+      });
+    },
+  );
 });

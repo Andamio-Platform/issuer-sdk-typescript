@@ -1,31 +1,20 @@
 import type { IssuerMeta } from "./generated/contract.js";
+import { flows, type Flows } from "./flows.js";
 import {
-  flows,
-  type AccountResult,
-  type CheckResult,
-  type SubmitResult,
-  type WaitOptions,
-  type WaitResult,
-} from "./flows.js";
-import {
-  call,
+  bodyFor,
   operations,
-  type AnyOperation,
-  type Input,
-  type Output,
+  respondFor,
+  type In,
+  type Ops,
+  type Out,
 } from "./operations.js";
 import { serverTime, type BuildPending, type Pending } from "./pending.js";
 import {
   createTransport,
   unusableAnswer,
   type RequestOptions,
-  type Transport,
   type TransportOptions,
 } from "./request.js";
-
-type Ops = typeof operations;
-type In<K extends keyof Ops> = Input<Ops[K]>;
-type Out<K extends keyof Ops> = Output<Ops[K]>;
 
 /** A method's arguments: its input object, optional when every field is, then options. */
 type Args<I> =
@@ -96,54 +85,11 @@ export type Build<R> = R & { pending: Pending };
  * The Issuer API client. Its methods return the API's response bodies
  * unchanged; a build adds `pending` to its body.
  */
-export interface Issuer {
+export interface Issuer extends Flows {
   /** `GET /config`: the project and network the API key belongs to. */
   config(options?: RequestOptions): Promise<Out<"issuer-v1-config-get">>;
   /** `GET /quota`: the API key's transaction allocations. */
   quota(options?: RequestOptions): Promise<Out<"issuer-v1-quota">>;
-  /**
-   * `POST /submit`: sends a signed transaction. Never throws for a status the
-   * caller can act on: a refused or unknown write comes back as a result. A
-   * submit that is `unknown` may still have landed: no answer, an answer that
-   * cannot be used, 409 ALREADY_SUBMITTED, 502 SUBMISSION_ERROR, a 502 or 504
-   * with no error code, a 503, or an abort of `signal` (the gateway's send
-   * outlives the call). `check` the pending record before sending the
-   * transaction again.
-   */
-  submit(
-    signedTx: string,
-    pending: Pending,
-    options?: RequestOptions,
-  ): Promise<SubmitResult>;
-  /**
-   * Checks a build's write in the caller's activity, or an account's creation
-   * in its address's account list. Reads one endpoint, possibly several pages
-   * of the activity feed: a page's oldest row older than `since` ends the
-   * search. Throws a `TypeError` for a record whose `v` is not 1, or whose
-   * `since` does not parse.
-   *
-   * Without a `tx_hash`, a write is matched by its kind, the caller as
-   * `actor`, its time (at or after `since`), and, where the record names them,
-   * its credential hashes or learners (an approval also needs `decision`
-   * accept). A kind that names neither (`course_create`,
-   * `course_teachers_update`, `credential_claim`) matches any write of that
-   * kind on the same course at or after `since`. So two such writes in flight
-   * can match one landing. Submit gives a `tx_hash`, which removes the
-   * ambiguity.
-   *
-   * `landed` carries the `tx_hash` of the row that matched, when the row has
-   * one. An account creation has none.
-   */
-  check(pending: Pending, options?: RequestOptions): Promise<CheckResult>;
-  /**
-   * Calls `check` until the write lands or `timeoutMs` passes. The first check
-   * runs at once. A transient error (no answer, an unusable answer, a 5xx or a
-   * 429) counts as a pending check: the wait checks again after `intervalMs`.
-   * Any other error propagates at once. A check still running at the deadline
-   * is cut short, and the wait returns `stalled`. A non-positive or non-finite
-   * `intervalMs` or `timeoutMs` throws a `TypeError` before any request.
-   */
-  wait(pending: Pending, options?: WaitOptions): Promise<WaitResult>;
   courses: {
     /** `GET /courses` */
     list: PagedMethod<
@@ -180,25 +126,12 @@ export interface Issuer {
       Out<"issuer-v1-accounts-get">
     >;
   };
-  accounts: {
+  accounts: Flows["accounts"] & {
     /** `GET /accounts/{alias}/availability` */
     availability: Method<
       In<"issuer-v1-check-alias-availability">,
       Out<"issuer-v1-check-alias-availability">
     >;
-    /**
-     * Creates the account for `address` under `alias`, unless the address
-     * already holds an account or the alias is taken. The address lookup runs
-     * first on every call, so a call repeated after `unknown` finds the account
-     * if it landed. `taken` is answered only after one more lookup, which
-     * finds the alias if the create landed first. `alias` in `exists` is the
-     * requested alias when listed, else the first account the address lists.
-     * A create that may have landed is `unknown`; a 503 still throws.
-     */
-    getOrCreate(
-      input: { address: string; alias: string },
-      options?: RequestOptions,
-    ): Promise<AccountResult>;
     /** `GET /accounts/{alias}/courses` */
     courses: PagedMethod<
       In<"issuer-v1-list-account-courses">,
@@ -274,22 +207,9 @@ export type IssuerOptions = TransportOptions;
 
 /** Creates an Issuer API client. Server only: it holds the API key. */
 export function createIssuer(options: IssuerOptions): Issuer {
-  return client(createTransport(options));
-}
-
-/** The client over a transport. Exported for the flows and the tests. */
-export function client(transport: Transport): Issuer {
-  const body =
-    <K extends keyof Ops>(key: K) =>
-    async (input?: In<K>, options?: RequestOptions): Promise<Out<K>> =>
-      (
-        await call<AnyOperation>(
-          transport,
-          operations[key],
-          input ?? {},
-          options,
-        )
-      ).body as Out<K>;
+  const transport = createTransport(options);
+  const body = bodyFor(transport);
+  const respond = respondFor(transport);
 
   const paged = <K extends keyof Ops>(key: K) =>
     pagedMethod(
@@ -318,7 +238,7 @@ export function client(transport: Transport): Issuer {
       // A copy, so `pending` describes the request sent even when the caller
       // changes the input object while the call runs.
       const sent = structuredClone(input);
-      const response = await call<AnyOperation>(transport, op, sent, options);
+      const response = await respond(key)(sent, options);
       const answer = response.body as Out<K>;
       const unusable = (problem: string): never => {
         throw unusableAnswer(response, op, problem);
@@ -332,7 +252,7 @@ export function client(transport: Transport): Issuer {
       return { ...answer, pending };
     };
 
-  const server = flows(transport, body);
+  const server = flows(transport);
 
   return {
     config: (options) => body("issuer-v1-config-get")(undefined, options),
@@ -353,7 +273,7 @@ export function client(transport: Transport): Issuer {
     },
     accounts: {
       availability: body("issuer-v1-check-alias-availability"),
-      getOrCreate: server.getOrCreate,
+      getOrCreate: server.accounts.getOrCreate,
       courses: paged("issuer-v1-list-account-courses"),
       credentials: paged("issuer-v1-list-account-credentials"),
       submissions: paged("issuer-v1-list-account-submissions"),

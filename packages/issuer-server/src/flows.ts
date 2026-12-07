@@ -4,7 +4,7 @@ import {
   IssuerResponseError,
 } from "./errors.js";
 import type { AccountActivityItem } from "./generated/contract.js";
-import { call, operations, type Input, type Output } from "./operations.js";
+import { bodyFor, operations, respondFor } from "./operations.js";
 import {
   serverTime,
   type AccountPending,
@@ -16,15 +16,6 @@ import {
   type RequestOptions,
   type Transport,
 } from "./request.js";
-
-type Ops = typeof operations;
-type In<K extends keyof Ops> = Input<Ops[K]>;
-type Out<K extends keyof Ops> = Output<Ops[K]>;
-
-/** The client's call for one operation: its input and options, to its response body. */
-export type Body = <K extends keyof Ops>(
-  key: K,
-) => (input?: In<K>, options?: RequestOptions) => Promise<Out<K>>;
 
 /** The error codes a submit refuses with, as `refused` reports them. */
 export type SubmitRefusalCode =
@@ -47,27 +38,105 @@ export type AccountResult =
   | { status: "created"; pending: AccountPending }
   | { status: "unknown"; pending: AccountPending };
 
-/** A write's status in the caller's activity or account list. `landed` has the matched row's transaction hash, when the row has one. */
-export type CheckResult =
-  { status: "landed"; tx_hash?: string } | { status: "pending" };
+/** A write that landed. `tx_hash` is set when the pending record has one. */
+type Landed = { status: "landed"; tx_hash?: string };
 
-/** The end of a wait: the write landed, or the wait gave up first. */
-export type WaitResult =
-  { status: "landed"; tx_hash?: string } | { status: "stalled" };
+/** A write's status in the caller's activity or account list. */
+export type CheckResult = Landed | { status: "pending" };
+
+/**
+ * The end of a wait. `landed` is a write that landed before the deadline.
+ * `stalled` means the write was checked and not seen by then. When no check
+ * got an answer, `wait` throws the last transient error instead.
+ */
+export type WaitResult = Landed | { status: "stalled" };
 
 export interface WaitOptions {
   /** Time between checks, in milliseconds: finite and above 0. Defaults to 5 s. */
   intervalMs?: number;
   /**
    * How long to wait before giving up, in milliseconds: finite and above 0.
-   * Defaults to 10 min. A timeout shorter than the indexer's lag weakens the
-   * safety of building again after `stalled`, because the write may land after
-   * the wait gives up. Keep the default unless there is a reason.
+   * Defaults to 10 min. The last check starts at the deadline with a budget
+   * of one `intervalMs`, so `wait` can return up to `intervalMs` after the
+   * timeout. A timeout shorter than the indexer's lag weakens the safety of
+   * building again after `stalled`, because the write may land after the wait
+   * gives up. Keep the default unless there is a reason.
    */
   timeoutMs?: number;
   /** Aborts the wait; it then throws the signal's `reason`. */
   signal?: AbortSignal;
 }
+
+/** The server flows: a submit, a check and a wait for a build's write, and the account creation. */
+export interface Flows {
+  /**
+   * `POST /submit`: sends a signed transaction. Never throws for a status the
+   * caller can act on: a refused or unknown write comes back as a result. A
+   * submit that is `unknown` may still have landed: no answer, an answer that
+   * cannot be used, 409 ALREADY_SUBMITTED, 502 SUBMISSION_ERROR, a 502 or 504
+   * with no error code, or an abort of `signal` after the request was sent
+   * (the gateway's send outlives the call). A 503 means the API key could not
+   * be checked, so nothing was submitted: it throws. `check` the pending record
+   * before sending the transaction again.
+   */
+  submit(
+    signedTx: string,
+    pending: Pending,
+    options?: RequestOptions,
+  ): Promise<SubmitResult>;
+  /**
+   * Checks a build's write in the caller's activity, or an account's creation
+   * in its address's account list. Reads one endpoint, possibly several pages
+   * of the activity feed: a page's oldest row older than `since` ends the
+   * search. Throws a `TypeError` for a record whose `v` is not 1, or whose
+   * `since` does not parse.
+   *
+   * Without a `tx_hash`, a write is matched by its kind, the caller as
+   * `actor`, its time (at or after `since`), and, where the record names them,
+   * its credential hashes or learners (an approval also needs `decision`
+   * accept). A kind that names neither (`course_create`,
+   * `course_teachers_update`, `credential_claim`) matches any write of that
+   * kind on the same course at or after `since`. So two such writes in flight
+   * can match one landing. Submit gives a `tx_hash`, which removes the
+   * ambiguity: a record with one matches by that hash alone.
+   *
+   * `landed` carries the record's `tx_hash` when it has one. A match made
+   * without a hash never reports the matched row's hash, since that row may be
+   * another write's.
+   */
+  check(pending: Pending, options?: RequestOptions): Promise<CheckResult>;
+  /**
+   * Calls `check` until the write lands or `timeoutMs` passes. The first check
+   * runs at once. A transient error (no answer, an unusable answer, a 5xx or a
+   * 429) counts as a pending check: the wait checks again after `intervalMs`.
+   * Any other error propagates at once. If no check got an answer by the
+   * deadline and the last one failed transiently, the wait throws that error.
+   * A check still running past its budget is cut short, and the wait returns
+   * `stalled`. A non-positive or non-finite `intervalMs` or `timeoutMs` throws
+   * a `TypeError` before any request.
+   */
+  wait(pending: Pending, options?: WaitOptions): Promise<WaitResult>;
+  accounts: {
+    /**
+     * Creates the account for `address` under `alias`, unless the address
+     * already holds an account or the alias is taken. The address lookup runs
+     * first on every call, so a call repeated after `unknown` finds the account
+     * if it landed. `taken` is answered only after one more lookup, which
+     * finds the alias if the create landed first. `alias` in `exists` is the
+     * requested alias when listed, else the first account the address lists.
+     * A create that may have landed is `unknown`; a 503 still throws.
+     */
+    getOrCreate(
+      input: { address: string; alias: string },
+      options?: RequestOptions,
+    ): Promise<AccountResult>;
+  };
+}
+
+/** The largest signed transaction the network accepts, in bytes. */
+const MAX_TX_BYTES = 16384;
+/** The bytes the gateway adds to a signed transaction when it sends it: the sponsor's witness. */
+const SPONSOR_WITNESS_BYTES = 101;
 
 /** The submit answers that refuse the write, by error code: the code, and whether a rebuild helps. */
 const SUBMIT_REFUSALS: readonly (readonly [
@@ -98,8 +167,9 @@ const isTransient = (error: unknown): boolean =>
  * Whether a failed write may still have landed: no answer, an answer that
  * cannot be used, 409 ALREADY_SUBMITTED, 502 SUBMISSION_ERROR, a 502 or 504
  * with no error code (an answer from infrastructure in front of the gateway),
- * or an abort of the caller's `signal` (the gateway sends on a context that
- * outlives the call).
+ * or an abort of the caller's `signal` after the request was sent (the gateway
+ * sends on a context that outlives the call). A signal already aborted before
+ * the request is thrown by the caller instead, and nothing is sent.
  */
 function mayHaveLanded(error: unknown, signal?: AbortSignal): boolean {
   if (signal?.aborted) return true;
@@ -138,6 +208,10 @@ function isWrite(
     return false;
   }
   switch (pending.kind) {
+    case "course_create":
+    case "course_teachers_update":
+    case "credential_claim":
+      return true;
     case "credential_create":
     case "credential_remove":
     case "evidence_submit":
@@ -151,8 +225,11 @@ function isWrite(
         row.submission_author !== undefined &&
         pending.learners.includes(row.submission_author)
       );
-    default:
-      return true;
+    default: {
+      // Adding a build kind without a case here fails to compile.
+      const _: never = pending;
+      return _;
+    }
   }
 }
 
@@ -175,27 +252,37 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
-/** The server flows over a transport. `body` is the client's helper for one operation. */
-export function flows(transport: Transport, body: Body) {
+/** The `landed` result for a matched write: the record's hash, when it has one. */
+function landed(pending: Pending): Landed {
+  return pending.tx_hash === undefined
+    ? { status: "landed" }
+    : { status: "landed", tx_hash: pending.tx_hash };
+}
+
+/** The server flows over a transport. */
+export function flows(transport: Transport): Flows {
+  const body = bodyFor(transport);
+  const respond = respondFor(transport);
+
   const submit = async (
     signedTx: string,
     pending: Pending,
     options?: RequestOptions,
   ): Promise<SubmitResult> => {
+    // Refused before anything is sent when the gateway would send more than
+    // the network accepts. `signedTx` is hex: two characters per byte.
+    if (signedTx.length / 2 + SPONSOR_WITNESS_BYTES > MAX_TX_BYTES) {
+      return { status: "refused", code: "TRANSACTION_FAILED", rebuild: false };
+    }
+    // Thrown before anything is sent: the write has not been submitted.
+    options?.signal?.throwIfAborted();
     let answer: { tx_hash?: unknown };
     try {
-      answer = (
-        await call(
-          transport,
-          operations["issuer-v1-submit"],
-          { tx: signedTx },
-          options,
-        )
-      ).body;
+      answer = await body("issuer-v1-submit")({ tx: signedTx }, options);
     } catch (error) {
       // An answer that leaves the write's state open: the caller checks the
       // chain before it acts.
-      if (mayHaveLanded(error, options?.signal) || isApiError(error, 503)) {
+      if (mayHaveLanded(error, options?.signal)) {
         return { status: "unknown", pending };
       }
       for (const [status, code, rebuild] of SUBMIT_REFUSALS) {
@@ -237,7 +324,10 @@ export function flows(transport: Transport, body: Body) {
       };
     }
     const availabilityOp = operations["issuer-v1-check-alias-availability"];
-    const lookup = await call(transport, availabilityOp, { alias }, options);
+    const lookup = await respond("issuer-v1-check-alias-availability")(
+      { alias },
+      options,
+    );
     const available = lookup.body.data?.available;
     if (typeof available !== "boolean") {
       throw unusableAnswer(
@@ -259,10 +349,9 @@ export function flows(transport: Transport, body: Body) {
       since,
       ...(tx_hash !== undefined && { tx_hash }),
     });
+    options?.signal?.throwIfAborted();
     try {
-      const response = await call(
-        transport,
-        operations["issuer-v1-accounts-create"],
+      const response = await respond("issuer-v1-accounts-create")(
         { alias, receiver_address: address },
         options,
       );
@@ -310,7 +399,7 @@ export function flows(transport: Transport, body: Body) {
         )
       ).data?.accounts;
       return listed?.includes(pending.alias)
-        ? { status: "landed" }
+        ? landed(pending)
         : { status: "pending" };
     }
     const feed = body("issuer-v1-list-account-activity");
@@ -327,11 +416,7 @@ export function flows(transport: Transport, body: Body) {
       );
       const items = page.data ?? [];
       const match = items.find((row) => isWrite(pending, row, since));
-      if (match !== undefined) {
-        return match.tx_hash
-          ? { status: "landed", tx_hash: match.tx_hash }
-          : { status: "landed" };
-      }
+      if (match !== undefined) return landed(pending);
       // A last row with no usable timestamp counts as older than `since`.
       const last = items[items.length - 1];
       const oldest = Date.parse(last?.timestamp ?? "");
@@ -387,25 +472,35 @@ export function flows(transport: Transport, body: Body) {
       }
     }
     const deadline = Date.now() + timeoutMs;
+    let answered = false;
+    let lastError: unknown;
     for (;;) {
       signal?.throwIfAborted();
       let checked: CheckResult | undefined;
       try {
+        // A check gets at least one interval, so the last one scheduled at the
+        // deadline still reads.
         checked = await boundedCheck(
           pending,
-          Math.max(deadline - Date.now(), 0),
+          Math.max(deadline - Date.now(), intervalMs),
           signal,
         );
+        if (checked !== undefined) answered = true;
       } catch (error) {
         if (signal?.aborted || !isTransient(error)) throw error;
         // No answer about the write: check again after the interval.
+        lastError = error;
         checked = { status: "pending" };
       }
       if (checked?.status === "landed") return checked;
       const remaining = deadline - Date.now();
-      if (checked === undefined || remaining <= 0) return { status: "stalled" };
+      if (checked === undefined || remaining <= 0) {
+        if (!answered && lastError !== undefined) throw lastError;
+        return { status: "stalled" };
+      }
       await sleep(Math.min(intervalMs, remaining), signal);
     }
   };
-  return { submit, getOrCreate, check, wait };
+
+  return { submit, check, wait, accounts: { getOrCreate } };
 }
