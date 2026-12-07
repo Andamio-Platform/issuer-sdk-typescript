@@ -19,6 +19,16 @@ regexes = [
   '''^[0-9a-f]{56}$''',              # policy IDs and key hashes (28 bytes, hex)
 ]
 
+[[allowlists]]
+description = "The signData fixture's COSE_Key: an Ed25519 public key, this exact value, in that file only"
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''^packages/issuer-server/src/test/fixtures/mesh-signdata\.json$''']
+regexTarget = "secret"
+regexes = [
+  '''^a401010327200621582063c5d69570349e4233a0575811464f0e8a3fd329abe76e9bdc3d3f1b95982179$''',
+]
+
 # 32-byte hex (64 characters) is not allowlisted: a transaction hash has the
 # same shape as a raw ed25519 seed or an HMAC secret. Allow a known fixture by
 # its fingerprint in .gitleaksignore instead.
