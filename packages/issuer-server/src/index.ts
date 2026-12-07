@@ -1,12 +1,35 @@
 export { createIssuer } from "./client.js";
 export type { Build, Issuer, IssuerOptions, PagedMethod } from "./client.js";
+export type {
+  AccountResult,
+  CheckResult,
+  SubmitRefusalCode,
+  SubmitResult,
+  WaitOptions,
+  WaitResult,
+} from "./flows.js";
 export {
   IssuerApiError,
   IssuerConnectionError,
   IssuerError,
   IssuerResponseError,
 } from "./errors.js";
-export type { Pending, PendingKind } from "./pending.js";
+export type {
+  AccountPending,
+  ApprovalPending,
+  CoursePending,
+  CredentialPending,
+  Pending,
+  PendingKind,
+} from "./pending.js";
+export { isSignInNetwork, signIn } from "./signin.js";
+export type {
+  SignInChallenge,
+  SignInFailure,
+  SignInNetwork,
+  SignInProof,
+  SignInResult,
+} from "./signin.js";
 export type { FetchLike, RequestOptions } from "./request.js";
 
 // The contract's models. Its per-operation route namespaces stay internal.

@@ -2,8 +2,10 @@
 
 ## Client methods
 
-`@andamio/issuer-server` has one method per Issuer API operation. Every
-method follows these rules.
+`@andamio/issuer-server` has one method per Issuer API operation, plus the
+flows a transaction needs (`submit`, `check`, `wait`,
+`accounts.getOrCreate`), which are built in `flows.ts` and span several
+operations. Every operation method follows these rules.
 
 - **Names are the API's.** Inputs and results use the contract's field names
   unchanged (`course_id`, `unsigned_tx`), and a response body is returned as
@@ -17,7 +19,8 @@ method follows these rules.
 - **Grouped by resource, named by what they return.** Reads sit under the
   path's first segment (`courses`, `accounts`, `addresses`) and are named after
   the resource they return (`courses.learners`, `courses.teacherStats`).
-  `config()` and `quota()` stay at the top.
+  `config()` and `quota()` stay at the top, beside the flows `submit`,
+  `check` and `wait`.
 - **Builds are verbs under `build`.** A transaction build is
   `build.<verb><Noun>` (`build.createCourse`, `build.approveEvidence`) and
   returns the response body plus `pending`, the record a wait needs.
@@ -34,7 +37,7 @@ When the contract gains an operation:
 2. Add the operation to `operations` in
    `packages/issuer-server/src/operations.ts`. `operations.test.ts` fails until
    its id, method, path and query names match the contract.
-3. Add its method to `Issuer` and `client()` in
+3. Add its method to `Issuer` and `createIssuer` in
    `packages/issuer-server/src/client.ts`, and a case to `cases` in
    `client.test.ts`, which fails until every operation has a method.
 4. Export any new model from `packages/issuer-server/src/index.ts`

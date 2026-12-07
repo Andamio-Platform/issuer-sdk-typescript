@@ -1,24 +1,20 @@
-import { IssuerResponseError } from "./errors.js";
 import type { IssuerMeta } from "./generated/contract.js";
+import { flows, type Flows } from "./flows.js";
 import {
-  call,
+  bodyFor,
   operations,
-  type AnyOperation,
-  type Input,
-  type Output,
+  respondFor,
+  type In,
+  type Ops,
+  type Out,
 } from "./operations.js";
-import { serverTime, type Pending } from "./pending.js";
+import { serverTime, type BuildPending, type Pending } from "./pending.js";
 import {
-  BASE_PATH,
   createTransport,
+  unusableAnswer,
   type RequestOptions,
-  type Transport,
   type TransportOptions,
 } from "./request.js";
-
-type Ops = typeof operations;
-type In<K extends keyof Ops> = Input<Ops[K]>;
-type Out<K extends keyof Ops> = Output<Ops[K]>;
 
 /** A method's arguments: its input object, optional when every field is, then options. */
 type Args<I> =
@@ -46,8 +42,11 @@ export interface PagedMethod<I, R extends ListBody> extends Method<I, R> {
   ): AsyncGenerator<NonNullable<R["data"]>[number], void, undefined>;
 }
 
-/** What a build's write is about. */
-type Described = Omit<Pending, "alias" | "since" | "tx_hash">;
+/** A build's pending record without the fields the client adds: what the write is about. */
+type Without<P> = P extends unknown
+  ? Omit<P, "v" | "alias" | "since" | "tx_hash">
+  : never;
+type Described = Without<BuildPending>;
 
 /** Credential hashes as the chain writes them: lowercase hex. */
 const hashes = (values: readonly string[]): string[] =>
@@ -86,7 +85,7 @@ export type Build<R> = R & { pending: Pending };
  * The Issuer API client. Its methods return the API's response bodies
  * unchanged; a build adds `pending` to its body.
  */
-export interface Issuer {
+export interface Issuer extends Flows {
   /** `GET /config`: the project and network the API key belongs to. */
   config(options?: RequestOptions): Promise<Out<"issuer-v1-config-get">>;
   /** `GET /quota`: the API key's transaction allocations. */
@@ -127,7 +126,7 @@ export interface Issuer {
       Out<"issuer-v1-accounts-get">
     >;
   };
-  accounts: {
+  accounts: Flows["accounts"] & {
     /** `GET /accounts/{alias}/availability` */
     availability: Method<
       In<"issuer-v1-check-alias-availability">,
@@ -208,22 +207,9 @@ export type IssuerOptions = TransportOptions;
 
 /** Creates an Issuer API client. Server only: it holds the API key. */
 export function createIssuer(options: IssuerOptions): Issuer {
-  return client(createTransport(options));
-}
-
-/** The client over a transport. Exported for the flows and the tests. */
-export function client(transport: Transport): Issuer {
-  const body =
-    <K extends keyof Ops>(key: K) =>
-    async (input?: In<K>, options?: RequestOptions): Promise<Out<K>> =>
-      (
-        await call<AnyOperation>(
-          transport,
-          operations[key],
-          input ?? {},
-          options,
-        )
-      ).body as Out<K>;
+  const transport = createTransport(options);
+  const body = bodyFor(transport);
+  const respond = respondFor(transport);
 
   const paged = <K extends keyof Ops>(key: K) =>
     pagedMethod(
@@ -252,26 +238,28 @@ export function client(transport: Transport): Issuer {
       // A copy, so `pending` describes the request sent even when the caller
       // changes the input object while the call runs.
       const sent = structuredClone(input);
-      const response = await call<AnyOperation>(transport, op, sent, options);
+      const response = await respond(key)(sent, options);
       const answer = response.body as Out<K>;
       const unusable = (problem: string): never => {
-        throw new IssuerResponseError({
-          status: response.status,
-          message: `HTTP ${response.status} from ${op.method} ${BASE_PATH}${op.path}: ${problem}`,
-          requestId: response.headers.get("X-Request-Id"),
-        });
+        throw unusableAnswer(response, op, problem);
       };
-      const pending: Pending = {
+      const pending: BuildPending = {
         ...describe(sent, answer, unusable),
+        v: 1,
         alias: (sent as { alias: string }).alias,
         since: serverTime(response.headers),
       };
       return { ...answer, pending };
     };
 
+  const server = flows(transport);
+
   return {
     config: (options) => body("issuer-v1-config-get")(undefined, options),
     quota: (options) => body("issuer-v1-quota")(undefined, options),
+    submit: server.submit,
+    check: server.check,
+    wait: server.wait,
     courses: {
       list: paged("issuer-v1-list-courses"),
       get: body("issuer-v1-get-course"),
@@ -285,6 +273,7 @@ export function client(transport: Transport): Issuer {
     },
     accounts: {
       availability: body("issuer-v1-check-alias-availability"),
+      getOrCreate: server.accounts.getOrCreate,
       courses: paged("issuer-v1-list-account-courses"),
       credentials: paged("issuer-v1-list-account-credentials"),
       submissions: paged("issuer-v1-list-account-submissions"),
@@ -309,12 +298,16 @@ export function client(transport: Transport): Issuer {
       })),
       createCredentials: build(
         "issuer-v1-credentials-create",
-        (input, answer) => ({
+        (input, answer, unusable) => ({
           kind: "credential_create",
           course_id: input.course_id,
-          ...(answer.credential_hashes && {
-            credential_hashes: hashes(answer.credential_hashes),
-          }),
+          // The gateway always names them on a 200; without them the write
+          // cannot be found.
+          credential_hashes: hashes(
+            Array.isArray(answer.credential_hashes)
+              ? answer.credential_hashes
+              : unusable("the answer names no credential_hashes"),
+          ),
         }),
       ),
       removeCredentials: build("issuer-v1-credentials-remove", (input) => ({

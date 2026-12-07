@@ -33,9 +33,13 @@ describe("generated enums", () => {
 });
 
 describe("the contract's models", () => {
-  it("names every pending kind among the activity kinds", () => {
-    // Not through NonNullable: it folds the named members into `string & {}`.
-    expectTypeOf<PendingKind>().toExtend<Named<AccountActivityItem["kind"]>>();
+  it("names every activity pending kind among the activity kinds", () => {
+    // account_create is waited on through the address's account list, not the
+    // activity feed. Not through NonNullable: it folds the named members into
+    // `string & {}`.
+    expectTypeOf<Exclude<PendingKind, "account_create">>().toExtend<
+      Named<AccountActivityItem["kind"]>
+    >();
   });
 
   it("are all exported from the package", () => {

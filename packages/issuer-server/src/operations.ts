@@ -69,6 +69,13 @@ function define<Q, B, R>() {
   }): Operation<P, Q, B, R> => op;
 }
 
+/** The operations by `operationId`. */
+export type Ops = typeof operations;
+/** An operation's input object, by `operationId`. */
+export type In<K extends keyof Ops> = Input<Ops[K]>;
+/** An operation's response body, by `operationId`. */
+export type Out<K extends keyof Ops> = Output<Ops[K]>;
+
 /**
  * Every Issuer API operation, keyed by the contract's `operationId`. Add an
  * operation here when the contract gains one; `operations.test.ts` fails until
@@ -389,4 +396,27 @@ export function call<O extends AnyOperation>(
     body,
     signal: options.signal,
   });
+}
+
+/** One operation's call: its input and options, to the full answer. */
+export type Respond = <K extends keyof Ops>(
+  key: K,
+) => (input?: In<K>, options?: RequestOptions) => Promise<ApiResponse<Out<K>>>;
+
+/** The client's call for one operation: its input and options, to its response body. */
+export type Body = <K extends keyof Ops>(
+  key: K,
+) => (input?: In<K>, options?: RequestOptions) => Promise<Out<K>>;
+
+/** The `respond` helper over a transport. Use it where the status or headers are needed. */
+export function respondFor(transport: Transport): Respond {
+  return (key) => (input, options) =>
+    call<AnyOperation>(transport, operations[key], input ?? {}, options);
+}
+
+/** The `body` helper over a transport: the response body of an operation's call. */
+export function bodyFor(transport: Transport): Body {
+  const respond = respondFor(transport);
+  return (key) => async (input, options) =>
+    (await respond(key)(input, options)).body;
 }

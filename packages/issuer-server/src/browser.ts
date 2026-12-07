@@ -18,6 +18,8 @@ export {
   serverOnly as IssuerConnectionError,
   serverOnly as IssuerError,
   serverOnly as IssuerResponseError,
+  serverOnly as isSignInNetwork,
+  serverOnly as signIn,
 };
 
 serverOnly();

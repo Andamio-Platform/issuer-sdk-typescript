@@ -1,54 +1,13 @@
 import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest";
 
-import { createIssuer, type Issuer } from "./client.js";
+import type { Issuer } from "./client.js";
 import { IssuerResponseError } from "./errors.js";
 import type { CredentialIssuanceItem } from "./generated/contract.js";
 import { call, operations } from "./operations.js";
-import { createTransport, type FetchLike } from "./request.js";
+import { api, BASE, sent } from "./test/mock-api.js";
 
-const BASE = "https://gateway.example";
 const API = `${BASE}/issuer/v1`;
 const DATE = "Wed, 02 Dec 2026 10:00:00 GMT";
-
-type Answer = {
-  status?: number;
-  body: unknown;
-  headers?: Record<string, string>;
-};
-
-/** A mocked API: answers each request with the next answer, the last one repeating. */
-function api(...answers: Answer[]) {
-  const calls: { url: string; init: RequestInit }[] = [];
-  const fetch: FetchLike = vi.fn((url: string, init: RequestInit) => {
-    calls.push({ url, init });
-    const answer = answers[Math.min(calls.length, answers.length) - 1] ?? {
-      body: {},
-    };
-    return Promise.resolve(
-      new Response(JSON.stringify(answer.body), {
-        status: answer.status ?? 200,
-        headers: { "Content-Type": "application/json", ...answer.headers },
-      }),
-    );
-  });
-  const options = { apiKey: "key-1", baseUrl: BASE, fetch };
-  return {
-    issuer: createIssuer(options),
-    transport: createTransport(options),
-    calls,
-  };
-}
-
-function sent(call: { url: string; init: RequestInit } | undefined) {
-  return {
-    method: call?.init.method,
-    url: call?.url,
-    body:
-      typeof call?.init.body === "string"
-        ? (JSON.parse(call.init.body) as unknown)
-        : undefined,
-  };
-}
 
 afterEach(() => {
   vi.useRealTimers();
@@ -226,8 +185,10 @@ const cases: Partial<Record<OperationId, Case>> = {
   },
 };
 
-// Operations whose public method comes with the flows: account create in
-// `accounts.getOrCreate`, submit in `submit`. They are tested through `call`.
+// Operations whose public method is a flow: account create is reached through
+// `accounts.getOrCreate` (several calls, a status instead of the body), and
+// submit through `submit` (a status instead of the body). Both are tested
+// below, the first through `call`.
 const flowOperations: OperationId[] = [
   "issuer-v1-accounts-create",
   "issuer-v1-submit",
@@ -243,7 +204,12 @@ describe("createIssuer", () => {
   it.each(Object.entries(cases))(
     "%s: sends the request and returns the body",
     async (_, c) => {
-      const answer = { unsigned_tx: "84a4", course_id: "c1", data: [] };
+      const answer = {
+        unsigned_tx: "84a4",
+        course_id: "c1",
+        data: [],
+        credential_hashes: [],
+      };
       const { issuer, calls } = api({ body: answer });
       const result = await c.run(issuer);
       expect(sent(calls[0])).toEqual({
@@ -514,6 +480,7 @@ describe("builds", () => {
       expect(await run(issuer)).toEqual({
         ...answer,
         pending: {
+          v: 1,
           ...pending,
           alias: "ana",
           since: "2026-12-02T10:00:00.000Z",
@@ -541,7 +508,7 @@ describe("builds", () => {
       approvals,
     });
     approvals.push("mo");
-    expect(build.pending.learners).toEqual(["lu"]);
+    expect(build.pending).toMatchObject({ learners: ["lu"] });
   });
 
   it("describes the request sent, when the caller changes the input during the call", async () => {
@@ -584,20 +551,32 @@ describe("builds", () => {
       alias: "ana",
       evidence_info: "e",
     });
-    expect(created.pending.credential_hashes).toEqual(["ab12"]);
-    expect(removed.pending.credential_hashes).toEqual(["cd34"]);
-    expect(submitted.pending.credential_hashes).toEqual(["ef56"]);
+    expect(created.pending).toMatchObject({ credential_hashes: ["ab12"] });
+    expect(removed.pending).toMatchObject({ credential_hashes: ["cd34"] });
+    expect(submitted.pending).toMatchObject({ credential_hashes: ["ef56"] });
   });
 
-  it("leaves credential_hashes out of a credential create's pending when the answer has none", async () => {
-    const { issuer } = api({ body: { unsigned_tx: "84a4" } });
-    const build = await issuer.build.createCredentials({
-      course_id: "c1",
-      alias: "ana",
-      credentials_to_add: [{}],
-    });
-    expect(build.pending).not.toHaveProperty("credential_hashes");
-  });
+  it.each([
+    { name: "no credential_hashes", body: { unsigned_tx: "84a4" } },
+    {
+      name: "credential_hashes that is not an array",
+      body: { unsigned_tx: "84a4", credential_hashes: "h1" },
+    },
+  ])(
+    "throws IssuerResponseError when a credential create answer has $name",
+    async ({ body }) => {
+      const { issuer } = api({ body, headers: { "X-Request-Id": "req-7" } });
+      const error = await issuer.build
+        .createCredentials({
+          course_id: "c1",
+          alias: "ana",
+          credentials_to_add: [{}],
+        })
+        .catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(IssuerResponseError);
+      expect(error).toMatchObject({ status: 200, requestId: "req-7" });
+    },
+  );
 
   it.each([
     { name: "no course_id", body: { unsigned_tx: "84a4" } },
