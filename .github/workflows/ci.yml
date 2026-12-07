@@ -56,6 +56,9 @@ jobs:
       - run: npm run lint
       - run: npm run format:check
       - run: npm run check:browser-isolation
+      # Regenerates the contract types and fails when a file under src/generated
+      # changes, appears or disappears.
+      - run: npm run check:generated
 
   audit:
     name: Dependency audit

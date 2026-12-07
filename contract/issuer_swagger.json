@@ -1,0 +1,3496 @@
+{
+    "swagger": "2.0",
+    "info": {
+        "description": "Read and write endpoints for Andamio Enterprise Issuer integrators. Writes: Andamio sponsors every transaction (covers the fees); your app signs it and submits via POST /issuer/v1/submit. Reads: query courses, credentials, teachers/learners, and an account's activity. Requires an enterprise API key.\nTwo kinds of account appear in this API. Your enterprise account is the identity that purchases Andamio Issuer, authenticates every request via API key, and carries your plan and quota (GET /quota); it is created at signup, not through this API. A user account is an on-chain, access-token-bound identity that credentials attach to: each user account has exactly one alias (its unique, human-readable name) and is custodied at exactly one wallet address. An address may custody multiple user accounts. Aliases are used as user-account identifiers throughout — e.g. accounts in GET /addresses/{address}/accounts is a list of aliases.\nWrite-endpoint POST-success responses are typed by shape, not by a separate status flag: SubmittedTxResponse means the transaction is already submitted (carries tx_hash); UnsignedTxResponse / UnsignedTxResponseWithCourseId mean you must sign and submit it yourself via POST /issuer/v1/submit (carries unsigned_tx). The response type itself tells you which flow you're in.\nPagination convention: every paginated list response carries its state at `meta.pagination`. Snapshot lists (finite, re-orderable) use `page`+`limit` query params and return `{page, page_size, total}`. Append-only feeds (activity/audit streams that only grow) use `cursor`+`limit` and return `{next_cursor, has_more}` — no `total`/`count`, since counting an open-ended feed isn't a stable operation. The `cursor` token is opaque: treat it as an opaque string, never parse or construct one client-side.\nWrite endpoints use verb-suffixed paths (`/courses/create`, `/credentials/claim`, `/evidence/submit`) and read endpoints use resource nouns (`/courses`, `/courses/{id}`). This isn't inconsistency: writes are RPC calls over a transaction builder that terminate in `POST /submit`, so the verb names the transaction being built; reads are plain resource lookups with no such step.\nThe `{alias}` path parameter on `/accounts/{alias}/*` reads is a caller-supplied argument, not a resolved identity — any alias may be supplied. Results are always bounded by the calling API key's course allocations: rows for courses the key does not hold are never returned, and a key with no allocation returns an empty list.\nA credential is identified by the pair (course_id, credential_hash) — credential_hash is not a global identifier on its own. Every slt_hash is a credential_hash; not every credential_hash need be an slt_hash (today's SLT-derived credentials are the only kind issued, but the contract does not assume that stays true). An slt_hash is the hash of an ordered list of SLTs and is also the minted module token name — the same targets in a different order are a different credential. credential_hash is the single name this identifier carries across the surface: every response field and path parameter that identifies a credential uses it.\nThe credential_approve lever (GET /quota scope route:credential_approve) meters one unit per credential issued — one learner accepted by a teacher via POST .../evidence/approve. A batch accepting N learners in one call draws N units, atomically: if fewer than N units remain, the whole batch is refused with 402 QUOTA_EXHAUSTED and no learner is accepted. A unit is drawn when the built transaction is submitted via POST /issuer/v1/submit, not when it is built — and refunded if that transaction is later judged not to have landed. 402 QUOTA_EXHAUSTED always means \"buy more\"; a course-scoped write on a course your account does not hold returns 403, never 402, since a top-up cannot fix a non-membership condition. A disabled account returns 402 ACCOUNT_DISABLED on every write, and on every read except `GET /config`, `GET /accounts/{alias}/availability` and `GET /addresses/{address}/accounts`. When both apply, ACCOUNT_DISABLED takes precedence over QUOTA_EXHAUSTED.",
+        "title": "Andamio Enterprise Issuer API",
+        "termsOfService": "https://andamio.io/terms",
+        "contact": {
+            "name": "Andamio API Support",
+            "url": "https://docs.andamio.io/docs/issuer/support",
+            "email": "support@andamio.io"
+        },
+        "license": {
+            "name": "Apache 2.0",
+            "url": "https://www.apache.org/licenses/LICENSE-2.0.html"
+        },
+        "version": "0.1"
+    },
+    "basePath": "/issuer/v1",
+    "paths": {
+        "/accounts/create": {
+            "post": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
+                "description": "Create an account for an end-user. Andamio builds, sponsors, and submits the transaction in a single call — the transaction hash is returned directly, with no signing or follow-up submit needed.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Issuer"
+                ],
+                "summary": "Create an account for an end-user (submitted by Andamio — returns a transaction hash, no signing step)",
+                "operationId": "issuer-v1-accounts-create",
+                "parameters": [
+                    {
+                        "description": "Create account request",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/CreateAccountRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "tx_hash",
+                        "schema": {
+                            "$ref": "#/definitions/SubmittedTxResponse"
+                        },
+                        "headers": {
+                            "X-Quota-Allocation-ID": {
+                                "type": "string",
+                                "description": "The allocation this call was charged against"
+                            },
+                            "X-Quota-Remaining": {
+                                "type": "string",
+                                "description": "Quota remaining for the route:account_create allocation before this call draws its unit (this call submits the transaction and draws one unit, which this value does not yet subtract). GET /issuer/v1/quota is the authoritative post-drawdown view."
+                            },
+                            "X-Quota-Scope": {
+                                "type": "string",
+                                "description": "route:account_create"
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "`BAD_REQUEST` for an invalid request, an `alias` that is not 1 to 31 ASCII characters, a `receiver_address` that is not a valid Cardano address, or Andamio's own wallet. `TRANSACTION_FAILED` when the submission provider rejects the request.",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or invalid API key",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "402": {
+                        "description": "Your plan has no allocation left for this action. Check `GET /quota`, and contact support@andamio.io to add more (QUOTA_EXHAUSTED). ACCOUNT_DISABLED when the account is disabled or the key has no account.",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        },
+                        "headers": {
+                            "X-Quota-Allocation-ID": {
+                                "type": "string",
+                                "description": "The exhausted allocation"
+                            },
+                            "X-Quota-Remaining": {
+                                "type": "string",
+                                "description": "0 — quota exhausted"
+                            },
+                            "X-Quota-Scope": {
+                                "type": "string",
+                                "description": "route:account_create"
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "The key is not an Andamio Issuer API key",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "404": {
+                        "description": "BUILD_NOT_FOUND — send the request again",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "409": {
+                        "description": "`ALIAS_NOT_AVAILABLE` — the alias is taken on chain. `ALREADY_SUBMITTED` — Andamio has already seen this request.",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "410": {
+                        "description": "`BUILD_EXPIRED` — Andamio could not finish this request; send it again",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "422": {
+                        "description": "`TRANSACTION_TOO_LARGE` — the request is too large for one transaction; send fewer items",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "500": {
+                        "description": "`INTERNAL_SERVER_ERROR` — an unexpected error; contact Andamio with the `X-Request-Id` from this response",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "502": {
+                        "description": "`SUBMISSION_ERROR` — Andamio could not tell whether the account was created. `BAD_GATEWAY` — Andamio could not create this account; the build or sponsoring failed before anything was submitted. Your request is fine, and nothing was charged. Try again in a minute. If it keeps failing, contact Andamio with the `X-Request-Id` from this response.",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "503": {
+                        "description": "The API key could not be checked; retry shortly.",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    }
+                },
+                "x-access-level": "enterprise"
+            }
+        },
+        "/accounts/{alias}/activity": {
+            "get": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
+                "description": "An account's on-chain activity feed (cursor/keyset-paginated). Scoped to the calling key's allocated courses.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Issuer"
+                ],
+                "summary": "List an account's activity",
+                "operationId": "issuer-v1-list-account-activity",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Account alias to query",
+                        "name": "alias",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "default": "all",
+                        "description": "Lens: admin, teacher, learner, all",
+                        "name": "role",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Filter to one course",
+                        "name": "course_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Keyset cursor from a prior next_cursor",
+                        "name": "cursor",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Items per page (max 100)",
+                        "name": "limit",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Cursor-paginated activity feed for the account",
+                        "schema": {
+                            "$ref": "#/definitions/AccountActivityResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "`BAD_REQUEST` — `role` is not `admin`, `teacher`, `learner` or `all`, or `cursor` is not a `next_cursor` from an earlier response",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or invalid API key",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "402": {
+                        "description": "ACCOUNT_DISABLED — the key has no account, or the account is disabled",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "403": {
+                        "description": "The key is not an Andamio Issuer API key",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "500": {
+                        "description": "`INTERNAL_SERVER_ERROR` — an unexpected error; contact Andamio with the `X-Request-Id` from this response",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "502": {
+                        "description": "`BAD_GATEWAY` — Andamio could not fetch this data. Your request is fine. Try again in a minute. If it keeps failing, contact Andamio with the `X-Request-Id` from this response.",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "503": {
+                        "description": "The API key could not be checked; retry shortly",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    }
+                },
+                "x-access-level": "enterprise"
+            }
+        },
+        "/accounts/{alias}/availability": {
+            "get": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
+                "description": "Checks whether an on-chain alias is available. Requires an enterprise API key; intended for client-side form validation when adding collaborators. Platform-global (not tenant-scoped) — exposes only identity existence, never enterprise data.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Issuer"
+                ],
+                "summary": "Check alias availability",
+                "operationId": "issuer-v1-check-alias-availability",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Access Token Alias",
+                        "name": "alias",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Alias availability result",
+                        "schema": {
+                            "$ref": "#/definitions/AliasAvailabilityEnvelope"
+                        }
+                    },
+                    "400": {
+                        "description": "alias is required",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or invalid API key",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "403": {
+                        "description": "The key is not an Andamio Issuer API key",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "500": {
+                        "description": "`INTERNAL_SERVER_ERROR` — an unexpected error; contact Andamio with the `X-Request-Id` from this response",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "502": {
+                        "description": "`BAD_GATEWAY` — Andamio could not fetch this data. Your request is fine. Try again in a minute. If it keeps failing, contact Andamio with the `X-Request-Id` from this response.",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "503": {
+                        "description": "The API key could not be checked; retry shortly",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    }
+                },
+                "x-access-level": "enterprise"
+            }
+        },
+        "/accounts/{alias}/courses": {
+            "get": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
+                "description": "An account's course relationships (owned, teaching, enrolled) with the ISO since-timestamp. Scoped to the calling key's allocated courses.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Issuer"
+                ],
+                "summary": "List an account's courses",
+                "operationId": "issuer-v1-list-account-courses",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Account alias to query",
+                        "name": "alias",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "enum": [
+                            "owned",
+                            "teaching",
+                            "enrolled"
+                        ],
+                        "type": "string",
+                        "description": "Filter by relationship",
+                        "name": "relationship",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "default": 1,
+                        "description": "Page number",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "default": 25,
+                        "description": "Items per page (max 100)",
+                        "name": "limit",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Paginated course relationships for the account",
+                        "schema": {
+                            "$ref": "#/definitions/AccountCoursesResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "alias is required",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or invalid API key",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "402": {
+                        "description": "ACCOUNT_DISABLED — the key has no account, or the account is disabled",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "403": {
+                        "description": "The key is not an Andamio Issuer API key",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "500": {
+                        "description": "`INTERNAL_SERVER_ERROR` — an unexpected error; contact Andamio with the `X-Request-Id` from this response",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "502": {
+                        "description": "`BAD_GATEWAY` — Andamio could not fetch this data. Your request is fine. Try again in a minute. If it keeps failing, contact Andamio with the `X-Request-Id` from this response.",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "503": {
+                        "description": "The API key could not be checked; retry shortly",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    }
+                },
+                "x-access-level": "enterprise"
+            }
+        },
+        "/accounts/{alias}/credentials": {
+            "get": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
+                "description": "An account's credentials currently held, with the ISO claimed-timestamp. Scoped to the calling key's allocated courses.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Issuer"
+                ],
+                "summary": "List an account's credentials",
+                "operationId": "issuer-v1-list-account-credentials",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Account alias to query",
+                        "name": "alias",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "default": 1,
+                        "description": "Page number",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "default": 25,
+                        "description": "Items per page (max 100)",
+                        "name": "limit",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Paginated credentials held by the account",
+                        "schema": {
+                            "$ref": "#/definitions/AccountCredentialsResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "alias is required",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or invalid API key",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "402": {
+                        "description": "ACCOUNT_DISABLED — the key has no account, or the account is disabled",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "403": {
+                        "description": "The key is not an Andamio Issuer API key",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "500": {
+                        "description": "`INTERNAL_SERVER_ERROR` — an unexpected error; contact Andamio with the `X-Request-Id` from this response",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "502": {
+                        "description": "`BAD_GATEWAY` — Andamio could not fetch this data. Your request is fine. Try again in a minute. If it keeps failing, contact Andamio with the `X-Request-Id` from this response.",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "503": {
+                        "description": "The API key could not be checked; retry shortly",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    }
+                },
+                "x-access-level": "enterprise"
+            }
+        },
+        "/accounts/{alias}/reviews": {
+            "get": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
+                "description": "An account's submissions to assess, across the courses they teach. Scoped to the calling key's allocated courses.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Issuer"
+                ],
+                "summary": "List an account's reviews",
+                "operationId": "issuer-v1-list-account-reviews",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Account alias to query",
+                        "name": "alias",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "enum": [
+                            "pending",
+                            "accepted",
+                            "rejected",
+                            "ended"
+                        ],
+                        "type": "string",
+                        "description": "Filter by submission status. Omit to receive all four, including ended.",
+                        "name": "status",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Filter to one course",
+                        "name": "course_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "default": 1,
+                        "description": "Page number",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "default": 25,
+                        "description": "Items per page (max 100)",
+                        "name": "limit",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Paginated reviews for the account",
+                        "schema": {
+                            "$ref": "#/definitions/AccountReviewsResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "alias is required",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or invalid API key",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "402": {
+                        "description": "ACCOUNT_DISABLED — the key has no account, or the account is disabled",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "403": {
+                        "description": "The key is not an Andamio Issuer API key",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "500": {
+                        "description": "`INTERNAL_SERVER_ERROR` — an unexpected error; contact Andamio with the `X-Request-Id` from this response",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "502": {
+                        "description": "`BAD_GATEWAY` — Andamio could not fetch this data. Your request is fine. Try again in a minute. If it keeps failing, contact Andamio with the `X-Request-Id` from this response.",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "503": {
+                        "description": "The API key could not be checked; retry shortly",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    }
+                },
+                "x-access-level": "enterprise"
+            }
+        },
+        "/accounts/{alias}/submissions": {
+            "get": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
+                "description": "An account's assignment submissions; submitted_at is the original, updated_at the latest. Scoped to the calling key's allocated courses.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Issuer"
+                ],
+                "summary": "List an account's submissions",
+                "operationId": "issuer-v1-list-account-submissions",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Account alias to query",
+                        "name": "alias",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "enum": [
+                            "pending",
+                            "accepted",
+                            "rejected",
+                            "ended"
+                        ],
+                        "type": "string",
+                        "description": "Filter by submission status. Omit to receive all four, including ended.",
+                        "name": "status",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "default": 1,
+                        "description": "Page number",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "default": 25,
+                        "description": "Items per page (max 100)",
+                        "name": "limit",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Paginated submissions for the account",
+                        "schema": {
+                            "$ref": "#/definitions/AccountSubmissionsResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "alias is required",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or invalid API key",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "402": {
+                        "description": "ACCOUNT_DISABLED — the key has no account, or the account is disabled",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "403": {
+                        "description": "The key is not an Andamio Issuer API key",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "500": {
+                        "description": "`INTERNAL_SERVER_ERROR` — an unexpected error; contact Andamio with the `X-Request-Id` from this response",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "502": {
+                        "description": "`BAD_GATEWAY` — Andamio could not fetch this data. Your request is fine. Try again in a minute. If it keeps failing, contact Andamio with the `X-Request-Id` from this response.",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "503": {
+                        "description": "The API key could not be checked; retry shortly",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    }
+                },
+                "x-access-level": "enterprise"
+            }
+        },
+        "/addresses/{address}/accounts": {
+            "get": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
+                "description": "Returns a deduplicated list of accounts (access tokens) held at the given Cardano address.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Issuer"
+                ],
+                "summary": "Get accounts present at an address",
+                "operationId": "issuer-v1-accounts-get",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Cardano address to query.",
+                        "name": "address",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "address and accounts",
+                        "schema": {
+                            "$ref": "#/definitions/GetAccountsEnvelope"
+                        }
+                    },
+                    "400": {
+                        "description": "`BAD_REQUEST` — the address is not a valid Cardano address, is not a payment address (`addr…`), or is on another Cardano network",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or invalid API key",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "403": {
+                        "description": "The key is not an Andamio Issuer API key",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "500": {
+                        "description": "`INTERNAL_SERVER_ERROR` — an unexpected error; contact Andamio with the `X-Request-Id` from this response",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "502": {
+                        "description": "`BAD_GATEWAY` — Andamio could not fetch the accounts at this address. Your request is fine. Try again in a minute. If it keeps failing, contact Andamio with the `X-Request-Id` from this response.",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "503": {
+                        "description": "The API key could not be checked; retry shortly",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    }
+                },
+                "x-access-level": "enterprise"
+            }
+        },
+        "/config": {
+            "get": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
+                "description": "Returns the social login project ID for this environment and the Cardano network derived from the authenticated API key.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Issuer"
+                ],
+                "summary": "Get issuer configuration",
+                "operationId": "issuer-v1-config-get",
+                "responses": {
+                    "200": {
+                        "description": "project_id and network_id",
+                        "schema": {
+                            "$ref": "#/definitions/LoginConfigEnvelope"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or invalid API key",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "403": {
+                        "description": "The key is not an Andamio Issuer API key",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "500": {
+                        "description": "`INTERNAL_SERVER_ERROR` — an unexpected error; contact Andamio with the `X-Request-Id` from this response",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "503": {
+                        "description": "The API key could not be checked; retry shortly",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    }
+                },
+                "x-access-level": "enterprise"
+            }
+        },
+        "/courses": {
+            "get": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
+                "description": "Paginated list of on-chain courses with their creation facts.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Issuer"
+                ],
+                "summary": "List courses",
+                "operationId": "issuer-v1-list-courses",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "default": 1,
+                        "description": "Page number",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "default": 25,
+                        "description": "Items per page (max 100)",
+                        "name": "limit",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Paginated list of courses",
+                        "schema": {
+                            "$ref": "#/definitions/CoursesListResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or invalid API key",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "402": {
+                        "description": "ACCOUNT_DISABLED — the key has no account, or the account is disabled",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "403": {
+                        "description": "The key is not an Andamio Issuer API key",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "500": {
+                        "description": "`INTERNAL_SERVER_ERROR` — an unexpected error; contact Andamio with the `X-Request-Id` from this response",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "502": {
+                        "description": "`BAD_GATEWAY` — Andamio could not fetch this data. Your request is fine. Try again in a minute. If it keeps failing, contact Andamio with the `X-Request-Id` from this response.",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "503": {
+                        "description": "The API key could not be checked; retry shortly",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    }
+                },
+                "x-access-level": "enterprise"
+            }
+        },
+        "/courses/create": {
+            "post": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
+                "description": "Create a new course. Returns a transaction to sign and submit via POST /issuer/v1/submit, plus the new course_id.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Issuer"
+                ],
+                "summary": "Create a course",
+                "operationId": "issuer-v1-courses-create",
+                "parameters": [
+                    {
+                        "description": "Create course request",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/CreateCourseRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "unsigned_tx + course_id",
+                        "schema": {
+                            "$ref": "#/definitions/UnsignedTxResponseWithCourseId"
+                        },
+                        "headers": {
+                            "X-Quota-Allocation-ID": {
+                                "type": "string",
+                                "description": "The allocation this call was charged against"
+                            },
+                            "X-Quota-Remaining": {
+                                "type": "string",
+                                "description": "Quota remaining for the route:course_create allocation before this build is submitted (a unit is drawn at POST /issuer/v1/submit, not at build — this response has not drawn anything yet). GET /issuer/v1/quota is the authoritative post-drawdown view."
+                            },
+                            "X-Quota-Scope": {
+                                "type": "string",
+                                "description": "route:course_create"
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid request body; or a request rule failed (BAD_REQUEST, first failing rule wins): an `alias` that is not 1 to 31 ASCII characters, `teachers` empty or missing, more than 10 `teachers`, the same alias twice in `teachers`, or an alias in `teachers` that is not 1 to 31 ASCII characters",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or invalid API key",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "402": {
+                        "description": "Your plan has no allocation left for this action. Check `GET /quota`, and contact support@andamio.io to add more (QUOTA_EXHAUSTED). ACCOUNT_DISABLED when the account is disabled or the key has no account.",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        },
+                        "headers": {
+                            "X-Quota-Allocation-ID": {
+                                "type": "string",
+                                "description": "The exhausted allocation"
+                            },
+                            "X-Quota-Remaining": {
+                                "type": "string",
+                                "description": "0 — quota exhausted"
+                            },
+                            "X-Quota-Scope": {
+                                "type": "string",
+                                "description": "route:course_create"
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "The key is not an Andamio Issuer API key",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "404": {
+                        "description": "`ALIAS_NOT_FOUND` — no account has the alias (or its creation is not on chain yet)",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "422": {
+                        "description": "`TRANSACTION_TOO_LARGE` — the request is too large for one transaction; send fewer items",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "500": {
+                        "description": "`INTERNAL_SERVER_ERROR` — an unexpected error; contact Andamio with the `X-Request-Id` from this response",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "502": {
+                        "description": "`BAD_GATEWAY` — Andamio could not build or sponsor this transaction. Your request is fine, and nothing was charged. Try again in a minute. If it keeps failing, contact Andamio with the `X-Request-Id` from this response.",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "503": {
+                        "description": "The API key could not be checked; retry shortly.",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    }
+                },
+                "x-access-level": "enterprise"
+            }
+        },
+        "/courses/{course_id}": {
+            "get": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
+                "description": "A single course's creation facts plus the credentials it defines.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Issuer"
+                ],
+                "summary": "Course detail",
+                "operationId": "issuer-v1-get-course",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Course ID",
+                        "name": "course_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "The course's facts + credentials",
+                        "schema": {
+                            "$ref": "#/definitions/CourseDetailResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or invalid API key",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "402": {
+                        "description": "ACCOUNT_DISABLED — the key has no account, or the account is disabled",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "403": {
+                        "description": "The key is not an Andamio Issuer API key",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "404": {
+                        "description": "`COURSE_NOT_FOUND` — This course does not exist, or your account does not own it. A course you just created can take a minute to appear.",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "422": {
+                        "description": "This course has more than 5,000 credentials, which is too many to return in one response. Contact support@andamio.io.",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "500": {
+                        "description": "`INTERNAL_SERVER_ERROR` — an unexpected error; contact Andamio with the `X-Request-Id` from this response",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "502": {
+                        "description": "`BAD_GATEWAY` — Andamio could not fetch this data. Your request is fine. Try again in a minute. If it keeps failing, contact Andamio with the `X-Request-Id` from this response.",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "503": {
+                        "description": "The API key could not be checked; retry shortly",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    }
+                },
+                "x-access-level": "enterprise"
+            }
+        },
+        "/courses/{course_id}/credentials/claim": {
+            "post": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
+                "description": "Claim a learner's earned course credentials (claiming also unenrolls the learner). Returns a transaction to sign and submit via POST /issuer/v1/submit.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Issuer"
+                ],
+                "summary": "Claim earned course credentials",
+                "operationId": "issuer-v1-credentials-claim",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Course identifier.",
+                        "name": "course_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Claim credential request",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/ClaimCredentialRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "unsigned_tx",
+                        "schema": {
+                            "$ref": "#/definitions/UnsignedTxResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid request body or missing course_id, or an `alias` that is not 1 to 31 ASCII characters",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or invalid API key",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "402": {
+                        "description": "The account is disabled or the key has no account (ACCOUNT_DISABLED)",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "403": {
+                        "description": "The key is not an Andamio Issuer API key, or the account does not own this course (COURSE_NOT_AUTHORIZED; an authorization check, no quota headers set)",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "404": {
+                        "description": "`ALIAS_NOT_FOUND` — no account has the alias (or its creation is not on chain yet); `COURSE_NOT_FOUND` — the course is not on chain yet (a course created in the last minute)",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "422": {
+                        "description": "`NOTHING_TO_CLAIM` — the learner is not enrolled in this course, or already claimed; `TRANSACTION_TOO_LARGE` — the request is too large for one transaction; send fewer items",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "500": {
+                        "description": "`INTERNAL_SERVER_ERROR` — an unexpected error; contact Andamio with the `X-Request-Id` from this response",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "502": {
+                        "description": "`BAD_GATEWAY` — Andamio could not build or sponsor this transaction. Your request is fine, and nothing was charged. Try again in a minute. If it keeps failing, contact Andamio with the `X-Request-Id` from this response.",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "503": {
+                        "description": "The API key could not be checked; retry shortly.",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    }
+                },
+                "x-access-level": "enterprise"
+            }
+        },
+        "/courses/{course_id}/credentials/create": {
+            "post": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
+                "description": "Issue course credentials. Returns a transaction to sign and submit via POST /issuer/v1/submit.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Issuer"
+                ],
+                "summary": "Create course credentials",
+                "operationId": "issuer-v1-credentials-create",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Course identifier.",
+                        "name": "course_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Create credentials request",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/CreateCredentialsRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "unsigned_tx, credential_hashes",
+                        "schema": {
+                            "$ref": "#/definitions/CreateCredentialsResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid request body or missing course_id; or a request rule failed (BAD_REQUEST, first failing rule wins): an `alias` that is not 1 to 31 ASCII characters, `credentials_to_add` empty, an entry with no `slts`, an `slts` item over 140 characters or not ASCII, a value in `prereq_credential_hashes` that is not a 64-character hex credential hash, a value in `allowed_student_state_ids` that is not a 56-character hex state id, the same credential twice (same `slts` in the same order), or more than 25 credentials",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or invalid API key",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "402": {
+                        "description": "The account has zero credential_approve capacity to ever get evidence for these credentials approved (QUOTA_EXHAUSTED). ACCOUNT_DISABLED when the account is disabled or the key has no account.",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "403": {
+                        "description": "The key is not an Andamio Issuer API key, or the account does not own this course (COURSE_NOT_AUTHORIZED; an authorization check, no quota headers set)",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "404": {
+                        "description": "`ALIAS_NOT_FOUND` — no account has the alias (or its creation is not on chain yet); `COURSE_NOT_FOUND` — the course is not on chain yet (a course created in the last minute)",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "422": {
+                        "description": "`TEACHER_NOT_ALLOWED` — the alias is not a Teacher of this course; or a value in `allowed_student_state_ids` is not in this course; `TRANSACTION_TOO_LARGE` — the request is too large for one transaction; send fewer items",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "500": {
+                        "description": "`INTERNAL_SERVER_ERROR` — an unexpected error; contact Andamio with the `X-Request-Id` from this response",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "502": {
+                        "description": "`BAD_GATEWAY` — Andamio could not build or sponsor this transaction. Your request is fine, and nothing was charged. Try again in a minute. If it keeps failing, contact Andamio with the `X-Request-Id` from this response.",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "503": {
+                        "description": "The API key could not be checked; retry shortly.",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    }
+                },
+                "x-access-level": "enterprise"
+            }
+        },
+        "/courses/{course_id}/credentials/evidence/approve": {
+            "post": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
+                "description": "Accept learners' evidence (course-scoped batch). Accept-only, all-or-nothing: if any learner in `approvals` has no open submission, the whole batch fails and no learner is accepted. Returns a transaction to sign and submit via POST /issuer/v1/submit.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Issuer"
+                ],
+                "summary": "Approve evidence (accept-only, course-scoped batch, atomic all-or-nothing)",
+                "operationId": "issuer-v1-evidence-approve",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Course identifier.",
+                        "name": "course_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Approve evidence request (accept-only)",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/ApproveEvidenceRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "unsigned_tx",
+                        "schema": {
+                            "$ref": "#/definitions/UnsignedTxResponse"
+                        },
+                        "headers": {
+                            "X-Quota-Allocation-ID": {
+                                "type": "string",
+                                "description": "The credential_approve allocation this call was charged against"
+                            },
+                            "X-Quota-Remaining": {
+                                "type": "string",
+                                "description": "Quota remaining for the credential_approve allocation before this build is submitted (a unit is drawn at POST /issuer/v1/submit, not at build — this response has not drawn anything yet). GET /issuer/v1/quota is the authoritative post-drawdown view."
+                            },
+                            "X-Quota-Scope": {
+                                "type": "string",
+                                "description": "route:credential_approve"
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid request body. Also: an `alias` that is not 1 to 31 ASCII characters (`alias` must be 1 to 31 ASCII characters.), empty or missing `approvals` (`approvals` needs at least one alias.), more than 30 aliases (Send at most 30 aliases in `approvals`.), or the same alias twice, compared exactly (`approvals` has the same alias twice.), or an alias in `approvals` that is not 1 to 31 ASCII characters (Each alias in `approvals` must be 1 to 31 ASCII characters.)",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or invalid API key",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "402": {
+                        "description": "The account-wide credential_approve quota is exhausted (QUOTA_EXHAUSTED) — the quota this call is billed against, X-Quota-* headers set. A batch larger than what remains still builds. `POST /submit` then answers `402 QUOTA_EXHAUSTED` with no `X-Quota-*` headers, and no learner is accepted. Read `GET /quota` first. A build also answers QUOTA_EXHAUSTED when the account has no credential_approve allocation. A build refused at submit stays built, so it can be submitted again after a top-up until it expires. ACCOUNT_DISABLED when the account is disabled or the key has no account.",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        },
+                        "headers": {
+                            "X-Quota-Allocation-ID": {
+                                "type": "string",
+                                "description": "The exhausted credential_approve allocation. Absent if the course-scoped authorization check failed first"
+                            },
+                            "X-Quota-Remaining": {
+                                "type": "string",
+                                "description": "0 — quota exhausted for credential_approve. Absent if the course-scoped authorization check failed first (the course check never sets these response headers — its result is authorization-only on this endpoint, not the quota this call is billed against)"
+                            },
+                            "X-Quota-Scope": {
+                                "type": "string",
+                                "description": "route:credential_approve. Absent if the course-scoped authorization check failed first"
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "The key is not an Andamio Issuer API key, or the account does not own this course (COURSE_NOT_AUTHORIZED; an authorization check, no quota headers set)",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "404": {
+                        "description": "`ALIAS_NOT_FOUND` — no account has the alias (or its creation is not on chain yet); `COURSE_NOT_FOUND` — the course is not on chain yet (a course created in the last minute)",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "422": {
+                        "description": "`TEACHER_NOT_ALLOWED` — the alias is not a Teacher of this course; `NO_OPEN_SUBMISSION` — a learner in `approvals` has no open submission (the whole batch fails); `TRANSACTION_TOO_LARGE` — the request is too large for one transaction; send fewer items",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "500": {
+                        "description": "`INTERNAL_SERVER_ERROR` — an unexpected error; contact Andamio with the `X-Request-Id` from this response",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "502": {
+                        "description": "`BAD_GATEWAY` — Andamio could not build or sponsor this transaction. Your request is fine, and nothing was charged. Try again in a minute. If it keeps failing, contact Andamio with the `X-Request-Id` from this response.",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "503": {
+                        "description": "The API key could not be checked; retry shortly.",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    }
+                },
+                "x-access-level": "enterprise"
+            }
+        },
+        "/courses/{course_id}/credentials/issuances": {
+            "get": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
+                "description": "Paginated list of (alias, credential_hash) pairs approved for issuance, with approval and optional claim facts.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Issuer"
+                ],
+                "summary": "List credential issuances",
+                "operationId": "issuer-v1-list-course-credential-issuances",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Course ID",
+                        "name": "course_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "default": 1,
+                        "description": "Page number",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "default": 25,
+                        "description": "Items per page, max 100",
+                        "name": "limit",
+                        "in": "query"
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "Filter to claimed or unclaimed rows",
+                        "name": "claimed",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Paginated list of issuances",
+                        "schema": {
+                            "$ref": "#/definitions/CredentialIssuancesListResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "`BAD_REQUEST` — `claimed` must be `true` or `false`.",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or invalid API key",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "402": {
+                        "description": "ACCOUNT_DISABLED — the key has no account, or the account is disabled",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "403": {
+                        "description": "The key is not an Andamio Issuer API key",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "404": {
+                        "description": "`COURSE_NOT_FOUND` — This course does not exist, or your account does not own it. A course you just created can take a minute to appear.",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "422": {
+                        "description": "course has too many issuances to compute the claimed filter",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "500": {
+                        "description": "`INTERNAL_SERVER_ERROR` — an unexpected error; contact Andamio with the `X-Request-Id` from this response",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "502": {
+                        "description": "`BAD_GATEWAY` — Andamio could not fetch this data. Your request is fine. Try again in a minute. If it keeps failing, contact Andamio with the `X-Request-Id` from this response.",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "503": {
+                        "description": "The API key could not be checked; retry shortly",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    }
+                },
+                "x-access-level": "enterprise"
+            }
+        },
+        "/courses/{course_id}/credentials/remove": {
+            "post": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
+                "description": "Remove course credentials. Returns a transaction to sign and submit via POST /issuer/v1/submit.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Issuer"
+                ],
+                "summary": "Remove course credentials",
+                "operationId": "issuer-v1-credentials-remove",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Course identifier.",
+                        "name": "course_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Remove credentials request",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/RemoveCredentialsRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "unsigned_tx",
+                        "schema": {
+                            "$ref": "#/definitions/UnsignedTxResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid request body or missing course_id; or a request rule failed (BAD_REQUEST, first failing rule wins): an `alias` that is not 1 to 31 ASCII characters, `credentials_to_remove` empty, a value that is not a 64-character hex credential hash, the same hash twice (upper and lower case are the same hash), or more than 25 hashes",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or invalid API key",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "402": {
+                        "description": "The account is disabled or the key has no account (ACCOUNT_DISABLED)",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "403": {
+                        "description": "The key is not an Andamio Issuer API key, or the account does not own this course (COURSE_NOT_AUTHORIZED; an authorization check, no quota headers set)",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "404": {
+                        "description": "`ALIAS_NOT_FOUND` — no account has the alias (or its creation is not on chain yet); `COURSE_NOT_FOUND` — the course is not on chain yet (a course created in the last minute); `CREDENTIAL_NOT_FOUND` — a hash in `credentials_to_remove` is not in this course",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "422": {
+                        "description": "`TEACHER_NOT_ALLOWED` — the alias is not a Teacher of this course; `TRANSACTION_TOO_LARGE` — the request is too large for one transaction; send fewer items",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "500": {
+                        "description": "`INTERNAL_SERVER_ERROR` — an unexpected error; contact Andamio with the `X-Request-Id` from this response",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "502": {
+                        "description": "`BAD_GATEWAY` — Andamio could not build or sponsor this transaction. Your request is fine, and nothing was charged. Try again in a minute. If it keeps failing, contact Andamio with the `X-Request-Id` from this response.",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "503": {
+                        "description": "The API key could not be checked; retry shortly.",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    }
+                },
+                "x-access-level": "enterprise"
+            }
+        },
+        "/courses/{course_id}/credentials/{credential_hash}/evidence/submit": {
+            "post": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
+                "description": "Commit a learner's evidence for a credential. Returns a transaction to sign and submit via POST /issuer/v1/submit.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Issuer"
+                ],
+                "summary": "Submit evidence",
+                "operationId": "issuer-v1-evidence-submit",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Course identifier.",
+                        "name": "course_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Credential hash, scoped to this course: 64 hex characters (0-9, a-f, A-F). See info.description for the full definition.",
+                        "name": "credential_hash",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Submit evidence request",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/SubmitEvidenceRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "unsigned_tx",
+                        "schema": {
+                            "$ref": "#/definitions/UnsignedTxResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid request body or missing path params. Also: an `alias` that is not 1 to 31 ASCII characters (`alias` must be 1 to 31 ASCII characters.), missing or empty `evidence_info`, or `evidence_info` over 140 characters or not ASCII (`evidence_info` must be at most 140 ASCII characters.), or a path credential hash that is not 64 hex characters (The credential hash in the path must be 64 hex characters.)",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or invalid API key",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "402": {
+                        "description": "The account has zero credential_approve capacity to ever get this evidence approved (QUOTA_EXHAUSTED). ACCOUNT_DISABLED when the account is disabled or the key has no account.",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "403": {
+                        "description": "The key is not an Andamio Issuer API key, or the account does not own this course (COURSE_NOT_AUTHORIZED; an authorization check, no quota headers set)",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "404": {
+                        "description": "`ALIAS_NOT_FOUND` — no account has the alias (or its creation is not on chain yet); `COURSE_NOT_FOUND` — the course is not on chain yet (a course created in the last minute); `CREDENTIAL_NOT_FOUND` — the credential is not in this course",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "422": {
+                        "description": "`EVIDENCE_UNCHANGED` — this evidence is already submitted; `CREDENTIAL_ALREADY_EARNED` — the learner already earned this credential; `PREREQUISITES_NOT_MET` — the learner lacks a required credential; `TRANSACTION_TOO_LARGE` — the request is too large for one transaction; send fewer items",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "500": {
+                        "description": "`INTERNAL_SERVER_ERROR` — an unexpected error; contact Andamio with the `X-Request-Id` from this response",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "502": {
+                        "description": "`BAD_GATEWAY` — Andamio could not build or sponsor this transaction. Your request is fine, and nothing was charged. Try again in a minute. If it keeps failing, contact Andamio with the `X-Request-Id` from this response.",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "503": {
+                        "description": "The API key could not be checked; retry shortly.",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    }
+                },
+                "x-access-level": "enterprise"
+            }
+        },
+        "/courses/{course_id}/credentials/{credential_hash}/evidence/update": {
+            "post": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
+                "description": "Update a learner's submitted evidence. Returns a transaction to sign and submit via POST /issuer/v1/submit.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Issuer"
+                ],
+                "summary": "Update evidence",
+                "operationId": "issuer-v1-evidence-update",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Course identifier.",
+                        "name": "course_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Not checked. The update applies to the learner's open submission in this course, whichever credential it is for.",
+                        "name": "credential_hash",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Update evidence request",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/UpdateEvidenceRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "unsigned_tx",
+                        "schema": {
+                            "$ref": "#/definitions/UnsignedTxResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid request body or missing path params. Also: an `alias` that is not 1 to 31 ASCII characters (`alias` must be 1 to 31 ASCII characters.), missing or empty `evidence_info`, or `evidence_info` over 140 characters or not ASCII (`evidence_info` must be at most 140 ASCII characters.)",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or invalid API key",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "402": {
+                        "description": "The account has zero credential_approve capacity to ever get this evidence approved (QUOTA_EXHAUSTED). ACCOUNT_DISABLED when the account is disabled or the key has no account.",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "403": {
+                        "description": "The key is not an Andamio Issuer API key, or the account does not own this course (COURSE_NOT_AUTHORIZED; an authorization check, no quota headers set)",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "404": {
+                        "description": "`ALIAS_NOT_FOUND` — no account has the alias (or its creation is not on chain yet); `COURSE_NOT_FOUND` — the course is not on chain yet (a course created in the last minute)",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "422": {
+                        "description": "`NO_OPEN_SUBMISSION` — the learner has no open submission to update; `EVIDENCE_UNCHANGED` — this evidence is already submitted; `TRANSACTION_TOO_LARGE` — the request is too large for one transaction; send fewer items",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "500": {
+                        "description": "`INTERNAL_SERVER_ERROR` — an unexpected error; contact Andamio with the `X-Request-Id` from this response",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "502": {
+                        "description": "`BAD_GATEWAY` — Andamio could not build or sponsor this transaction. Your request is fine, and nothing was charged. Try again in a minute. If it keeps failing, contact Andamio with the `X-Request-Id` from this response.",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "503": {
+                        "description": "The API key could not be checked; retry shortly.",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    }
+                },
+                "x-access-level": "enterprise"
+            }
+        },
+        "/courses/{course_id}/learners": {
+            "get": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
+                "description": "Enrolled learners of a course. Excludes learners who have since claimed a credential — they move to the course's credentials/issuances list.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Issuer"
+                ],
+                "summary": "List course learners",
+                "operationId": "issuer-v1-list-course-learners",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Course ID",
+                        "name": "course_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "default": 1,
+                        "description": "Page number",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "default": 25,
+                        "description": "Items per page (max 100)",
+                        "name": "limit",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Paginated learners of the course",
+                        "schema": {
+                            "$ref": "#/definitions/CourseLearnersResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or invalid API key",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "402": {
+                        "description": "ACCOUNT_DISABLED — the key has no account, or the account is disabled",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "403": {
+                        "description": "The key is not an Andamio Issuer API key",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "404": {
+                        "description": "`COURSE_NOT_FOUND` — This course does not exist, or your account does not own it. A course you just created can take a minute to appear.",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "500": {
+                        "description": "`INTERNAL_SERVER_ERROR` — an unexpected error; contact Andamio with the `X-Request-Id` from this response",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "502": {
+                        "description": "`BAD_GATEWAY` — Andamio could not fetch this data. Your request is fine. Try again in a minute. If it keeps failing, contact Andamio with the `X-Request-Id` from this response.",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "503": {
+                        "description": "The API key could not be checked; retry shortly",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    }
+                },
+                "x-access-level": "enterprise"
+            }
+        },
+        "/courses/{course_id}/stats/teachers": {
+            "get": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
+                "description": "Per-teacher activity stats for a course.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Issuer"
+                ],
+                "summary": "List course teacher stats",
+                "operationId": "issuer-v1-list-course-teacher-stats",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Course ID",
+                        "name": "course_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "default": 1,
+                        "description": "Page number",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "default": 25,
+                        "description": "Items per page (max 100)",
+                        "name": "limit",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Paginated per-teacher stats for the course",
+                        "schema": {
+                            "$ref": "#/definitions/CourseTeacherStatsResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or invalid API key",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "402": {
+                        "description": "ACCOUNT_DISABLED — the key has no account, or the account is disabled",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "403": {
+                        "description": "The key is not an Andamio Issuer API key",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "404": {
+                        "description": "`COURSE_NOT_FOUND` — This course does not exist, or your account does not own it. A course you just created can take a minute to appear.",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "500": {
+                        "description": "`INTERNAL_SERVER_ERROR` — an unexpected error; contact Andamio with the `X-Request-Id` from this response",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "502": {
+                        "description": "`BAD_GATEWAY` — Andamio could not fetch this data. Your request is fine. Try again in a minute. If it keeps failing, contact Andamio with the `X-Request-Id` from this response.",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "503": {
+                        "description": "The API key could not be checked; retry shortly",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    }
+                },
+                "x-access-level": "enterprise"
+            }
+        },
+        "/courses/{course_id}/teachers": {
+            "get": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
+                "description": "Current teachers of a course.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Issuer"
+                ],
+                "summary": "List course teachers",
+                "operationId": "issuer-v1-list-course-teachers",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Course ID",
+                        "name": "course_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "default": 1,
+                        "description": "Page number",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "default": 25,
+                        "description": "Items per page (max 100)",
+                        "name": "limit",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Paginated teachers of the course",
+                        "schema": {
+                            "$ref": "#/definitions/CourseTeachersResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or invalid API key",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "402": {
+                        "description": "ACCOUNT_DISABLED — the key has no account, or the account is disabled",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "403": {
+                        "description": "The key is not an Andamio Issuer API key",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "404": {
+                        "description": "`COURSE_NOT_FOUND` — This course does not exist, or your account does not own it. A course you just created can take a minute to appear.",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "500": {
+                        "description": "`INTERNAL_SERVER_ERROR` — an unexpected error; contact Andamio with the `X-Request-Id` from this response",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "502": {
+                        "description": "`BAD_GATEWAY` — Andamio could not fetch this data. Your request is fine. Try again in a minute. If it keeps failing, contact Andamio with the `X-Request-Id` from this response.",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "503": {
+                        "description": "The API key could not be checked; retry shortly",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    }
+                },
+                "x-access-level": "enterprise"
+            },
+            "post": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
+                "description": "Add or remove teachers on a course. Returns a transaction to sign and submit via POST /issuer/v1/submit.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Issuer"
+                ],
+                "summary": "Add or remove course teachers",
+                "operationId": "issuer-v1-courses-teachers",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Course identifier.",
+                        "name": "course_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Manage teachers request",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/ManageTeachersRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "unsigned_tx",
+                        "schema": {
+                            "$ref": "#/definitions/UnsignedTxResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid request body or missing course_id; or a request rule failed (BAD_REQUEST, first failing rule wins): an `alias` that is not 1 to 31 ASCII characters, more than 30 aliases in `teachers_to_add`, both lists empty, or an alias that appears more than once across `teachers_to_add` and `teachers_to_remove` taken together (including twice in one list), or an alias in `teachers_to_add` that is not 1 to 31 ASCII characters or `teachers_to_remove`",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or invalid API key",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "402": {
+                        "description": "The account has zero credential_approve capacity (QUOTA_EXHAUSTED). ACCOUNT_DISABLED when the account is disabled or the key has no account.",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "403": {
+                        "description": "The key is not an Andamio Issuer API key, or the account does not own this course (COURSE_NOT_AUTHORIZED; an authorization check, no quota headers set)",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "404": {
+                        "description": "`ALIAS_NOT_FOUND` — no account has the alias (or its creation is not on chain yet): the acting alias or an entry of `teachers_to_add`; `COURSE_NOT_FOUND` — the course is not on chain yet (a course created in the last minute)",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "409": {
+                        "description": "`TEACHER_NOT_IN_COURSE` — an alias in `teachers_to_remove` is not a Teacher of this course",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "422": {
+                        "description": "`TEACHER_ALREADY_EXISTS` — an alias in `teachers_to_add` is already a Teacher of this course; or a course can have at most 30 Teachers. `OWNER_NOT_ALLOWED` — only the course owner can change Teachers; `TRANSACTION_TOO_LARGE` — the request is too large for one transaction; send fewer items",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "500": {
+                        "description": "`INTERNAL_SERVER_ERROR` — an unexpected error; contact Andamio with the `X-Request-Id` from this response",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "502": {
+                        "description": "`BAD_GATEWAY` — Andamio could not build or sponsor this transaction. Your request is fine, and nothing was charged. Try again in a minute. If it keeps failing, contact Andamio with the `X-Request-Id` from this response.",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "503": {
+                        "description": "The API key could not be checked; retry shortly.",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    }
+                },
+                "x-access-level": "enterprise"
+            }
+        },
+        "/quota": {
+            "get": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
+                "description": "Report the calling account's remaining sponsorship quota per allocation scope. Read-only; any key under the account may call it. Never returns 402 for quota exhaustion — the one exception is a disabled account.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Issuer"
+                ],
+                "summary": "Read account sponsorship quota",
+                "operationId": "issuer-v1-quota",
+                "responses": {
+                    "200": {
+                        "description": "Per-scope sponsorship quota",
+                        "schema": {
+                            "$ref": "#/definitions/AccountQuotaResponseEnvelope"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or invalid API key",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "402": {
+                        "description": "ACCOUNT_DISABLED — the key has no account, or the account is disabled",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "403": {
+                        "description": "The key is not an Andamio Issuer API key",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "500": {
+                        "description": "`INTERNAL_SERVER_ERROR` — an unexpected error; contact Andamio with the `X-Request-Id` from this response",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "503": {
+                        "description": "The API key could not be checked; retry shortly",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    }
+                },
+                "x-access-level": "public"
+            }
+        },
+        "/submit": {
+            "post": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
+                "description": "Submit your signed transaction; Andamio's sponsorship is combined automatically. Valid only for transactions built through an Enterprise Issuer endpoint.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Issuer"
+                ],
+                "summary": "Submit a sponsored transaction",
+                "operationId": "issuer-v1-submit",
+                "parameters": [
+                    {
+                        "description": "Submit request",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/SubmitRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "tx_hash",
+                        "schema": {
+                            "$ref": "#/definitions/SubmittedTxResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "`BAD_REQUEST` for an invalid request. `MISSING_SIGNATURE` when the tx carries no vkey witness. `TRANSACTION_FAILED` when the submission provider rejects the transaction.",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or invalid API key",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "402": {
+                        "description": "Your plan has no allocation left for this action. Check `GET /quota`, and contact support@andamio.io to add more (QUOTA_EXHAUSTED). ACCOUNT_DISABLED when the account is disabled or the key has no account.",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "403": {
+                        "description": "The key is not an Andamio Issuer API key",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "404": {
+                        "description": "BUILD_NOT_FOUND when Andamio has no record of building this tx",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "409": {
+                        "description": "`ALREADY_SUBMITTED` — Andamio has already seen this transaction",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "410": {
+                        "description": "`BUILD_EXPIRED` — the transaction expired; build it again",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "500": {
+                        "description": "`INTERNAL_SERVER_ERROR` — an unexpected error; contact Andamio with the `X-Request-Id` from this response",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "502": {
+                        "description": "`SUBMISSION_ERROR` — Andamio could not tell whether the transaction was submitted",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    },
+                    "503": {
+                        "description": "The API key could not be checked; retry shortly",
+                        "schema": {
+                            "$ref": "#/definitions/IssuerErrorEnvelope"
+                        }
+                    }
+                },
+                "x-access-level": "enterprise"
+            }
+        }
+    },
+    "definitions": {
+        "AccountActivityItem": {
+            "type": "object",
+            "properties": {
+                "actor": {
+                    "description": "Actor is the alias of the account that performed this event.",
+                    "type": "string"
+                },
+                "course_id": {
+                    "description": "CourseID identifies the course this event relates to, when applicable.",
+                    "type": "string"
+                },
+                "credential_hash": {
+                    "description": "CredentialHash identifies the credential this event relates to — see\ninfo.description for the full definition. Set on submit/switch/leave/\nmodules events. Never set on credential_claim events: a claim records\nthe learner's cumulative state, not one credential, so those carry\nCredentialHashes instead.",
+                    "type": "string"
+                },
+                "credential_hashes": {
+                    "description": "CredentialHashes lists the credentials swept by a credential_claim\nevent — what the learner actually earned. Set only on credential_claim\nevents.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "decision": {
+                    "description": "Decision is the assessment outcome, set only on evidence_approve events.",
+                    "type": "string",
+                    "enum": [
+                        "accept",
+                        "refuse"
+                    ]
+                },
+                "kind": {
+                    "description": "Kind determines which other fields on this object are populated.",
+                    "type": "string",
+                    "enum": [
+                        "course_create",
+                        "course_teachers_update",
+                        "credential_create",
+                        "credential_remove",
+                        "evidence_submit",
+                        "evidence_approve",
+                        "credential_claim",
+                        "enrollment",
+                        "credential_update",
+                        "assignment_switch",
+                        "assignment_leave"
+                    ]
+                },
+                "slot": {
+                    "description": "Slot is the on-chain slot the event was recorded at.",
+                    "type": "integer"
+                },
+                "submission_author": {
+                    "description": "SubmissionAuthor is the alias of the learner whose submission this event\nrelates to, set on submit/switch/leave/assess events.",
+                    "type": "string"
+                },
+                "teachers_added": {
+                    "description": "TeachersAdded lists teacher aliases added by this event, set only on\ncourse_teachers_update.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "teachers_removed": {
+                    "description": "TeachersRemoved lists teacher aliases removed by this event, set only\non course_teachers_update.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "timestamp": {
+                    "description": "Timestamp is the ISO timestamp the event occurred.",
+                    "type": "string"
+                },
+                "tx_hash": {
+                    "description": "TxHash is the on-chain transaction hash for this event.",
+                    "type": "string"
+                }
+            }
+        },
+        "AccountActivityMeta": {
+            "type": "object",
+            "properties": {
+                "pagination": {
+                    "$ref": "#/definitions/AccountActivityPagination"
+                }
+            }
+        },
+        "AccountActivityPagination": {
+            "type": "object",
+            "properties": {
+                "has_more": {
+                    "type": "boolean"
+                },
+                "next_cursor": {
+                    "type": "string"
+                }
+            }
+        },
+        "AccountActivityResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AccountActivityItem"
+                    }
+                },
+                "meta": {
+                    "$ref": "#/definitions/AccountActivityMeta"
+                }
+            }
+        },
+        "AccountCourseItem": {
+            "type": "object",
+            "properties": {
+                "course_id": {
+                    "description": "CourseID identifies the course.",
+                    "type": "string"
+                },
+                "owner": {
+                    "description": "Owner is the alias of the course's owning account.",
+                    "type": "string"
+                },
+                "relationship": {
+                    "description": "Relationship is one of owned/teaching/enrolled. enrolled excludes anyone\nwho has since claimed a credential — they move to\n/accounts/{alias}/credentials.",
+                    "type": "string",
+                    "enum": [
+                        "owned",
+                        "teaching",
+                        "enrolled"
+                    ]
+                },
+                "since": {
+                    "description": "Since marks a different event depending on relationship: course\ncreation (owned), teacher-add (teaching), or enrolment (enrolled).",
+                    "type": "string"
+                }
+            }
+        },
+        "AccountCoursesResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AccountCourseItem"
+                    }
+                },
+                "meta": {
+                    "$ref": "#/definitions/IssuerMeta"
+                }
+            }
+        },
+        "AccountCredentialItem": {
+            "type": "object",
+            "properties": {
+                "claimed_at": {
+                    "description": "ClaimedAt is the ISO timestamp the credential was claimed.",
+                    "type": "string"
+                },
+                "claimed_tx": {
+                    "description": "ClaimedTx is the on-chain transaction hash of the claim.",
+                    "type": "string"
+                },
+                "course_id": {
+                    "description": "CourseID identifies the course the credential belongs to.",
+                    "type": "string"
+                },
+                "credential_hash": {
+                    "description": "CredentialHash identifies the credential, scoped to this course — see\ninfo.description for the full credential_hash definition.",
+                    "type": "string"
+                }
+            }
+        },
+        "AccountCredentialsResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AccountCredentialItem"
+                    }
+                },
+                "meta": {
+                    "$ref": "#/definitions/IssuerMeta"
+                }
+            }
+        },
+        "AccountQuotaAllocation": {
+            "type": "object",
+            "properties": {
+                "limit": {
+                    "description": "Limit is the total quota for this allocation.",
+                    "type": "integer"
+                },
+                "remaining": {
+                    "description": "Remaining is Limit minus Used.",
+                    "type": "integer"
+                },
+                "scope": {
+                    "description": "Scope uses the \"route:\u003ckey\u003e\" vocabulary shared with the per-call\nX-Quota-Scope header. Course-scope allocations are not listed.",
+                    "type": "string"
+                },
+                "used": {
+                    "description": "Used is how much of Limit has been consumed.",
+                    "type": "integer"
+                }
+            }
+        },
+        "AccountQuotaResponse": {
+            "type": "object",
+            "properties": {
+                "allocations": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AccountQuotaAllocation"
+                    }
+                }
+            }
+        },
+        "AccountQuotaResponseEnvelope": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/AccountQuotaResponse"
+                },
+                "meta": {
+                    "type": "object"
+                }
+            }
+        },
+        "AccountReviewItem": {
+            "type": "object",
+            "properties": {
+                "course_id": {
+                    "description": "CourseID identifies the course the review belongs to.",
+                    "type": "string"
+                },
+                "credential_hash": {
+                    "description": "CredentialHash identifies the credential under review, scoped to this\ncourse — see info.description for the full credential_hash definition.",
+                    "type": "string"
+                },
+                "evidence_hash": {
+                    "description": "The `evidence_info` sent with the submission, returned exactly as sent. If the on-chain value is not text, its hex is returned.",
+                    "type": "string"
+                },
+                "learner": {
+                    "description": "Learner is the alias of the account that submitted the evidence.",
+                    "type": "string"
+                },
+                "status": {
+                    "description": "Status is derived from the latest decision for (course, credential,\nlearner). pending means no decision has been made yet; ended means the\ncommitment closed without one, because the learner left the assignment\nor switched away from it. A decision outlives a later end, so a refused\nsubmission stays rejected.",
+                    "type": "string",
+                    "enum": [
+                        "pending",
+                        "accepted",
+                        "rejected",
+                        "ended"
+                    ]
+                },
+                "submitted_at": {
+                    "description": "When the latest submission or update was made. On `GET /accounts/{alias}/submissions`, `submitted_at` stays the original.",
+                    "type": "string"
+                },
+                "submitted_tx": {
+                    "description": "The transaction hash of the latest submission or update.",
+                    "type": "string"
+                }
+            }
+        },
+        "AccountReviewsResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AccountReviewItem"
+                    }
+                },
+                "meta": {
+                    "$ref": "#/definitions/IssuerMeta"
+                }
+            }
+        },
+        "AccountSubmissionItem": {
+            "type": "object",
+            "properties": {
+                "course_id": {
+                    "description": "CourseID identifies the course the submission belongs to.",
+                    "type": "string"
+                },
+                "credential_hash": {
+                    "description": "CredentialHash identifies the credential being submitted for, scoped to\nthis course — see info.description for the full credential_hash definition.",
+                    "type": "string"
+                },
+                "evidence_hash": {
+                    "description": "The `evidence_info` sent with the submission, returned exactly as sent. If the on-chain value is not text, its hex is returned.",
+                    "type": "string"
+                },
+                "status": {
+                    "description": "Status is derived from the latest decision for (course, credential,\nlearner). pending means no decision has been made yet; ended means the\ncommitment closed without one, because the learner left the assignment\nor switched away from it. A decision outlives a later end, so a refused\nsubmission stays rejected.",
+                    "type": "string",
+                    "enum": [
+                        "pending",
+                        "accepted",
+                        "rejected",
+                        "ended"
+                    ]
+                },
+                "submitted_at": {
+                    "description": "SubmittedAt is the original submission timestamp.",
+                    "type": "string"
+                },
+                "submitted_tx": {
+                    "description": "The transaction hash of the latest submission or update.",
+                    "type": "string"
+                },
+                "updated_at": {
+                    "description": "UpdatedAt is the latest submission-update timestamp.",
+                    "type": "string"
+                }
+            }
+        },
+        "AccountSubmissionsResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AccountSubmissionItem"
+                    }
+                },
+                "meta": {
+                    "$ref": "#/definitions/IssuerMeta"
+                }
+            }
+        },
+        "AliasAvailabilityEnvelope": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/AliasAvailabilityResponse"
+                }
+            }
+        },
+        "AliasAvailabilityResponse": {
+            "type": "object",
+            "properties": {
+                "alias": {
+                    "description": "Alias is the alias that was checked.",
+                    "type": "string"
+                },
+                "available": {
+                    "description": "Available is true if the alias is not yet taken on-chain.",
+                    "type": "boolean"
+                }
+            }
+        },
+        "ApproveEvidenceRequest": {
+            "type": "object",
+            "required": [
+                "alias",
+                "approvals"
+            ],
+            "properties": {
+                "alias": {
+                    "description": "Plain text alias of the teacher approving the evidence.",
+                    "type": "string",
+                    "maxLength": 31,
+                    "minLength": 1,
+                    "example": "AcmeIssuer"
+                },
+                "approvals": {
+                    "description": "Aliases of learners whose evidence is being accepted. One to 30 aliases;\neach alias may appear once (aliases compare exactly, case-sensitive).",
+                    "type": "array",
+                    "maxItems": 30,
+                    "minItems": 1,
+                    "uniqueItems": true,
+                    "items": {
+                        "type": "string"
+                    },
+                    "example": [
+                        "alice",
+                        "bob"
+                    ]
+                }
+            }
+        },
+        "ClaimCredentialRequest": {
+            "type": "object",
+            "required": [
+                "alias"
+            ],
+            "properties": {
+                "alias": {
+                    "description": "Plain text alias of the learner claiming earned credentials.",
+                    "type": "string",
+                    "maxLength": 31,
+                    "minLength": 1,
+                    "example": "alice"
+                }
+            }
+        },
+        "CourseCredentialItem": {
+            "type": "object",
+            "properties": {
+                "credential_hash": {
+                    "description": "CredentialHash identifies the credential, scoped to this course — see\ninfo.description for the full credential_hash definition.",
+                    "type": "string"
+                },
+                "defined_at": {
+                    "description": "DefinedAt is the ISO timestamp the credential was defined.",
+                    "type": "string"
+                },
+                "defined_tx": {
+                    "description": "DefinedTx is the transaction hash that defined the credential.",
+                    "type": "string"
+                },
+                "slts": {
+                    "description": "Slts are the learning-target texts this credential was defined from —\ncredential_hash's preimage. Lets an issuer identify which submitted\ndefinition each listed credential_hash corresponds to, without protocol\ntooling.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "CourseDetailItem": {
+            "type": "object",
+            "properties": {
+                "course_id": {
+                    "description": "CourseID is the on-chain course identifier.",
+                    "type": "string"
+                },
+                "created_at": {
+                    "description": "CreatedAt is the ISO timestamp of course creation.",
+                    "type": "string"
+                },
+                "created_tx": {
+                    "description": "CreatedTx is the transaction hash of course creation.",
+                    "type": "string"
+                },
+                "credentials": {
+                    "description": "Credentials are the credentials this course defines.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/CourseCredentialItem"
+                    }
+                },
+                "owner": {
+                    "description": "Owner is the course owner's account alias.",
+                    "type": "string"
+                }
+            }
+        },
+        "CourseDetailResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/CourseDetailItem"
+                },
+                "meta": {
+                    "$ref": "#/definitions/IssuerMeta"
+                }
+            }
+        },
+        "CourseLearnerItem": {
+            "type": "object",
+            "properties": {
+                "alias": {
+                    "description": "Alias is the learner's account alias.",
+                    "type": "string"
+                },
+                "enrolled_at": {
+                    "description": "EnrolledAt is the ISO timestamp of enrolment.",
+                    "type": "string"
+                },
+                "enrolled_tx": {
+                    "description": "EnrolledTx is the transaction hash that enrolled the learner.",
+                    "type": "string"
+                }
+            }
+        },
+        "CourseLearnersResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/CourseLearnerItem"
+                    }
+                },
+                "meta": {
+                    "$ref": "#/definitions/IssuerMeta"
+                }
+            }
+        },
+        "CourseListItem": {
+            "type": "object",
+            "properties": {
+                "course_id": {
+                    "description": "CourseID is the on-chain course identifier.",
+                    "type": "string"
+                },
+                "created_at": {
+                    "description": "CreatedAt is the ISO timestamp of course creation.",
+                    "type": "string"
+                },
+                "created_tx": {
+                    "description": "CreatedTx is the transaction hash of course creation.",
+                    "type": "string"
+                },
+                "owner": {
+                    "description": "Owner is the course owner's account alias.",
+                    "type": "string"
+                }
+            }
+        },
+        "CourseTeacherItem": {
+            "type": "object",
+            "properties": {
+                "added_at": {
+                    "description": "AddedAt is the ISO timestamp the teacher was added to the course.",
+                    "type": "string"
+                },
+                "added_tx": {
+                    "description": "AddedTx is the transaction hash that added the teacher.",
+                    "type": "string"
+                },
+                "alias": {
+                    "description": "Alias is the teacher's account alias.",
+                    "type": "string"
+                }
+            }
+        },
+        "CourseTeacherStatsResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/TeacherStatsItem"
+                    }
+                },
+                "meta": {
+                    "$ref": "#/definitions/IssuerMeta"
+                }
+            }
+        },
+        "CourseTeachersResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/CourseTeacherItem"
+                    }
+                },
+                "meta": {
+                    "$ref": "#/definitions/IssuerMeta"
+                }
+            }
+        },
+        "CoursesListResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/CourseListItem"
+                    }
+                },
+                "meta": {
+                    "$ref": "#/definitions/IssuerMeta"
+                }
+            }
+        },
+        "CreateAccountRequest": {
+            "type": "object",
+            "required": [
+                "alias",
+                "receiver_address"
+            ],
+            "properties": {
+                "alias": {
+                    "description": "Plain text alias, 1 to 31 ASCII characters.",
+                    "type": "string",
+                    "maxLength": 31,
+                    "minLength": 1,
+                    "example": "JohnDoe"
+                },
+                "receiver_address": {
+                    "description": "Wallet address of the end-user the account is created for. Must be the end-user's own wallet, not Andamio's.",
+                    "type": "string"
+                }
+            }
+        },
+        "CreateCourseRequest": {
+            "type": "object",
+            "required": [
+                "alias",
+                "teachers"
+            ],
+            "properties": {
+                "alias": {
+                    "description": "Plain text alias of the course owner, 1 to 31 ASCII characters.",
+                    "type": "string",
+                    "maxLength": 31,
+                    "minLength": 1,
+                    "example": "AcmeIssuer"
+                },
+                "teachers": {
+                    "description": "The course's first Teachers, at most 10. Include the owner's alias if the owner should teach.",
+                    "type": "array",
+                    "maxItems": 10,
+                    "minItems": 1,
+                    "uniqueItems": true,
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "CreateCredentialsRequest": {
+            "type": "object",
+            "required": [
+                "alias",
+                "credentials_to_add"
+            ],
+            "properties": {
+                "alias": {
+                    "description": "Plain text alias of the teacher issuing the credentials.",
+                    "type": "string",
+                    "maxLength": 31,
+                    "minLength": 1,
+                    "example": "AcmeIssuer"
+                },
+                "credentials_to_add": {
+                    "description": "Credential definitions to create. One credential definition defines exactly\none claimable credential. 1 to 25 entries, none the same as another: two\nentries with the same `slts` in the same order are the same credential,\nwhatever their `prereq_credential_hashes` or `allowed_student_state_ids`.\nEach entry needs at least one item in `slts`, each item at most 140 ASCII\ncharacters. Each value in `prereq_credential_hashes` is a 64-character hex\ncredential hash. Each value in `allowed_student_state_ids` is a 56-character\nhex state id; send `[]` for none.",
+                    "type": "array",
+                    "maxItems": 25,
+                    "minItems": 1,
+                    "uniqueItems": true,
+                    "items": {
+                        "$ref": "#/definitions/MintModuleV2"
+                    }
+                }
+            }
+        },
+        "CreateCredentialsResponse": {
+            "type": "object",
+            "properties": {
+                "credential_hashes": {
+                    "description": "Per-definition credential hashes, index-aligned with the submitted\ncredentials_to_add array (same order the caller submitted).",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "unsigned_tx": {
+                    "description": "Unsigned transaction (hex-encoded), ready for the client to sign.",
+                    "type": "string"
+                }
+            }
+        },
+        "CredentialIssuanceItem": {
+            "type": "object",
+            "properties": {
+                "alias": {
+                    "description": "Alias is the recipient account's alias.",
+                    "type": "string"
+                },
+                "approved_at": {
+                    "description": "ApprovedAt is the ISO timestamp the issuance was approved.",
+                    "type": "string"
+                },
+                "approved_tx": {
+                    "description": "ApprovedTx is the transaction hash of the approval.",
+                    "type": "string"
+                },
+                "claimed_at": {
+                    "description": "ClaimedAt is the ISO timestamp the credential was claimed; absent if not yet claimed.",
+                    "type": "string"
+                },
+                "claimed_tx": {
+                    "description": "ClaimedTx is the transaction hash of the claim; absent if not yet claimed.",
+                    "type": "string"
+                },
+                "credential_hash": {
+                    "description": "CredentialHash identifies the credential, scoped to this course — see\ninfo.description for the full credential_hash definition.",
+                    "type": "string"
+                }
+            }
+        },
+        "CredentialIssuancesListResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/CredentialIssuanceItem"
+                    }
+                },
+                "meta": {
+                    "$ref": "#/definitions/IssuerMeta"
+                }
+            }
+        },
+        "GetAccountsEnvelope": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/GetAccountsResponse"
+                }
+            }
+        },
+        "GetAccountsResponse": {
+            "type": "object",
+            "properties": {
+                "accounts": {
+                    "description": "Aliases of the user accounts held at this address.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "example": [
+                        "alice",
+                        "bob"
+                    ]
+                },
+                "address": {
+                    "description": "Address is the Cardano address that was queried.",
+                    "type": "string"
+                }
+            }
+        },
+        "IssuerErrorDetail": {
+            "description": "Error code and message",
+            "type": "object",
+            "required": [
+                "code",
+                "message"
+            ],
+            "properties": {
+                "code": {
+                    "description": "Code is a stable machine-readable error identifier.",
+                    "type": "string",
+                    "example": "BAD_REQUEST"
+                },
+                "message": {
+                    "description": "Message is a human-readable description of the error.",
+                    "type": "string",
+                    "example": "Invalid input provided"
+                }
+            }
+        },
+        "IssuerErrorEnvelope": {
+            "description": "Issuer error response envelope",
+            "type": "object",
+            "required": [
+                "error"
+            ],
+            "properties": {
+                "error": {
+                    "$ref": "#/definitions/IssuerErrorDetail"
+                }
+            }
+        },
+        "IssuerMeta": {
+            "type": "object",
+            "properties": {
+                "pagination": {
+                    "$ref": "#/definitions/IssuerPagination"
+                }
+            }
+        },
+        "IssuerPagination": {
+            "type": "object",
+            "required": [
+                "page",
+                "page_size",
+                "total"
+            ],
+            "properties": {
+                "page": {
+                    "description": "Page is the current page number (1-based).",
+                    "type": "integer",
+                    "example": 1
+                },
+                "page_size": {
+                    "description": "PageSize is the number of items per page.",
+                    "type": "integer",
+                    "example": 20
+                },
+                "total": {
+                    "description": "Total is the total number of items across all pages.",
+                    "type": "integer",
+                    "example": 100
+                }
+            }
+        },
+        "LoginConfigEnvelope": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/LoginConfigResponse"
+                }
+            }
+        },
+        "LoginConfigResponse": {
+            "type": "object",
+            "properties": {
+                "network_id": {
+                    "description": "NetworkId is the Cardano network derived from the API key prefix (mainnet or preprod).",
+                    "type": "string"
+                },
+                "project_id": {
+                    "description": "The social login project ID for this environment. The same for every key in the environment.",
+                    "type": "string"
+                }
+            }
+        },
+        "ManageTeachersRequest": {
+            "type": "object",
+            "required": [
+                "alias"
+            ],
+            "properties": {
+                "alias": {
+                    "description": "Plain text alias of the course owner performing the change.",
+                    "type": "string",
+                    "maxLength": 31,
+                    "minLength": 1,
+                    "example": "AcmeIssuer"
+                },
+                "teachers_to_add": {
+                    "description": "Aliases of teachers to add to the course, at most 30. Name at least one alias in `teachers_to_add` or `teachers_to_remove`; an alias can appear only once across both lists.",
+                    "type": "array",
+                    "maxItems": 30,
+                    "uniqueItems": true,
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "teachers_to_remove": {
+                    "description": "Aliases of teachers to remove from the course. Name at least one alias in `teachers_to_add` or `teachers_to_remove`; an alias can appear only once across both lists.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "MintModuleV2": {
+            "type": "object",
+            "properties": {
+                "allowed_student_state_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "prereq_credential_hashes": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "slts": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "RemoveCredentialsRequest": {
+            "type": "object",
+            "required": [
+                "alias",
+                "credentials_to_remove"
+            ],
+            "properties": {
+                "alias": {
+                    "description": "Plain text alias of the teacher removing the credentials.",
+                    "type": "string",
+                    "maxLength": 31,
+                    "minLength": 1,
+                    "example": "AcmeIssuer"
+                },
+                "credentials_to_remove": {
+                    "description": "Credential hashes to remove: 1 to 25, each a 64-character hex credential\nhash (upper or lower case), none the same as another. The same hash in\ndifferent case counts as the same hash.",
+                    "type": "array",
+                    "maxItems": 25,
+                    "minItems": 1,
+                    "uniqueItems": true,
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "SubmitEvidenceRequest": {
+            "type": "object",
+            "required": [
+                "alias",
+                "evidence_info"
+            ],
+            "properties": {
+                "alias": {
+                    "description": "Plain text alias of the learner submitting evidence.",
+                    "type": "string",
+                    "maxLength": 31,
+                    "minLength": 1,
+                    "example": "alice"
+                },
+                "evidence_info": {
+                    "description": "A reference to the submitted evidence, at most 140 characters. A hash of\nthe evidence is recommended; a public URL is fine where the evidence is\nalready public. This value is written to the blockchain verbatim and is\npublic and permanent. Do not put private information here. Required;\nmissing or empty is rejected with 400 before any build. At most 140\nASCII characters (every character U+007F or below); longer or non-ASCII\nvalues are rejected with 400.",
+                    "type": "string",
+                    "maxLength": 140,
+                    "minLength": 1
+                }
+            }
+        },
+        "SubmitRequest": {
+            "type": "object",
+            "required": [
+                "tx"
+            ],
+            "properties": {
+                "tx": {
+                    "description": "The signed transaction (hex).",
+                    "type": "string",
+                    "example": "84a40081..."
+                }
+            }
+        },
+        "SubmittedTxResponse": {
+            "type": "object",
+            "properties": {
+                "tx_hash": {
+                    "description": "Transaction hash (hex-encoded).",
+                    "type": "string"
+                }
+            }
+        },
+        "TeacherStatsItem": {
+            "type": "object",
+            "properties": {
+                "alias": {
+                    "description": "Alias is the teacher's account alias.",
+                    "type": "string"
+                },
+                "assessments_accepted": {
+                    "description": "AssessmentsAccepted is the count of those assessments that accepted the submission.",
+                    "type": "integer"
+                },
+                "assessments_rejected": {
+                    "description": "AssessmentsRejected is the count of those assessments that rejected the submission.",
+                    "type": "integer"
+                },
+                "assessments_total": {
+                    "description": "AssessmentsTotal is the count of assessments this teacher has made.",
+                    "type": "integer"
+                },
+                "credentials_defined": {
+                    "description": "CredentialsDefined is the count of credentials this teacher has defined\nfor the course.",
+                    "type": "integer"
+                },
+                "last_active_at": {
+                    "description": "LastActiveAt is the ISO timestamp of the teacher's most recent activity on the course.",
+                    "type": "string"
+                },
+                "last_active_slot": {
+                    "description": "LastActiveSlot is the native Cardano slot for LastActiveAt (precise ordering).",
+                    "type": "integer"
+                }
+            }
+        },
+        "UnsignedTxResponse": {
+            "type": "object",
+            "properties": {
+                "unsigned_tx": {
+                    "description": "Unsigned transaction (hex-encoded), ready for the client to sign.",
+                    "type": "string"
+                }
+            }
+        },
+        "UnsignedTxResponseWithCourseId": {
+            "type": "object",
+            "properties": {
+                "course_id": {
+                    "description": "The newly created course identifier.",
+                    "type": "string"
+                },
+                "unsigned_tx": {
+                    "description": "Unsigned transaction (hex-encoded), ready for the client to sign.",
+                    "type": "string"
+                }
+            }
+        },
+        "UpdateEvidenceRequest": {
+            "type": "object",
+            "required": [
+                "alias",
+                "evidence_info"
+            ],
+            "properties": {
+                "alias": {
+                    "description": "Plain text alias of the learner updating evidence.",
+                    "type": "string",
+                    "maxLength": 31,
+                    "minLength": 1,
+                    "example": "alice"
+                },
+                "evidence_info": {
+                    "description": "A reference to the submitted evidence, at most 140 characters. A hash of\nthe evidence is recommended; a public URL is fine where the evidence is\nalready public. This value is written to the blockchain verbatim and is\npublic and permanent. Do not put private information here. Required;\nmissing or empty is rejected with 400 before any build. At most 140\nASCII characters (every character U+007F or below); longer or non-ASCII\nvalues are rejected with 400.",
+                    "type": "string",
+                    "maxLength": 140,
+                    "minLength": 1
+                }
+            }
+        }
+    },
+    "securityDefinitions": {
+        "ApiKeyAuth": {
+            "description": "Your Andamio Issuer API key. It is the only credential for Issuer routes; they take no end-user bearer token. A valid key that is not an Issuer key answers 403.",
+            "type": "apiKey",
+            "name": "X-API-Key",
+            "in": "header"
+        }
+    },
+    "tags": [
+        {
+            "description": "Enterprise Issuer read and write operations.",
+            "name": "Issuer"
+        }
+    ],
+    "externalDocs": {
+        "description": "OpenAPI Specification",
+        "url": "https://swagger.io/resources/open-api/"
+    },
+    "x-api-id": "andamio-enterprise-issuer-api"
+}

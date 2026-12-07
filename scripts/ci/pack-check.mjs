@@ -65,6 +65,26 @@ try {
   );
   process.stdout.write(run("node", ["import.mjs"], app));
 
+  // Under the browser condition, a named import of the server package links
+  // and then throws the server-only message.
+  const server = join(app, "node_modules", "@andamio", "issuer-server");
+  const runtime = Object.keys(await import(join(server, "dist", "index.js")));
+  writeFileSync(
+    join(app, "browser.mjs"),
+    `import { ${runtime.join(", ")} } from "@andamio/issuer-server";`,
+  );
+  try {
+    execFileSync("node", ["--conditions=browser", "browser.mjs"], {
+      cwd: app,
+      stdio: ["ignore", "pipe", "pipe"],
+      encoding: "utf8",
+    });
+    throw new Error("@andamio/issuer-server: the browser export did not throw");
+  } catch (error) {
+    if (!String(error.stderr).includes("runs on a server only")) throw error;
+  }
+  console.log(`browser condition: ${runtime.length} names link, then throw`);
+
   writeFileSync(
     join(app, "types.ts"),
     names
