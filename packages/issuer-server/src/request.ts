@@ -140,11 +140,7 @@ export function createTransport(options: TransportOptions): Transport {
     }
     // Every 2xx body in the contract is a JSON object.
     if (typeof body !== "object" || body === null || Array.isArray(body)) {
-      throw new IssuerResponseError({
-        status: response.status,
-        message: `HTTP ${response.status} from ${operation}: the body is not a JSON object`,
-        requestId,
-      });
+      throw unusableAnswer(response, req, "the body is not a JSON object");
     }
     return {
       body: body as T,
@@ -152,6 +148,22 @@ export function createTransport(options: TransportOptions): Transport {
       headers: response.headers,
     };
   };
+}
+
+/**
+ * The error for a 2xx answer that cannot be used. Its message is
+ * `HTTP <status> from <METHOD> <path>: <problem>`, with the status's request ID.
+ */
+export function unusableAnswer(
+  response: Pick<Response, "status" | "headers">,
+  request: { method: string; path: string },
+  problem: string,
+): IssuerResponseError {
+  return new IssuerResponseError({
+    status: response.status,
+    message: `HTTP ${response.status} from ${request.method} ${BASE_PATH}${request.path}: ${problem}`,
+    requestId: response.headers.get("X-Request-Id"),
+  });
 }
 
 function parseBaseUrl(baseUrl: string): string {

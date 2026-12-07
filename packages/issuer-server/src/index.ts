@@ -6,6 +6,7 @@ export type {
   IssuerOptions,
   PagedMethod,
   Settlement,
+  SubmitRefusalCode,
   SubmitResult,
   WaitOptions,
   WaitResult,
@@ -24,7 +25,7 @@ export type {
   Pending,
   PendingKind,
 } from "./pending.js";
-export { signIn } from "./signin.js";
+export { isSignInNetwork, signIn } from "./signin.js";
 export type {
   SignInChallenge,
   SignInFailure,

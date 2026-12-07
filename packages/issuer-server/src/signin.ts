@@ -13,6 +13,11 @@ import { bech32Decode, fromWords } from "./bech32.js";
 /** The network an address must be on. */
 export type SignInNetwork = "mainnet" | "preprod";
 
+/** Whether a value is a sign-in network name. Pass a network from `config()` through it before `verify`. */
+export function isSignInNetwork(value: unknown): value is SignInNetwork {
+  return value === "mainnet" || value === "preprod";
+}
+
 /** A nonce the integrator issued for one sign-in. */
 export interface SignInChallenge {
   /** The text the wallet signs, exactly. */
@@ -77,6 +82,9 @@ function hasControl(text: string): boolean {
 
 const isBytes = (value: unknown): value is Uint8Array =>
   value instanceof Uint8Array;
+
+const isObject = (value: unknown): value is object =>
+  typeof value === "object" && value !== null;
 
 function equalBytes(a: Uint8Array, b: Uint8Array): boolean {
   return a.length === b.length && a.every((byte, i) => byte === b[i]);
@@ -170,12 +178,18 @@ export const signIn = {
    * The integrator must remove the nonce from its session before calling
    * this, so every attempt, passed or failed, uses the nonce up. Call it
    * before trusting `address`.
+   *
+   * `options.network` is typed, not checked at runtime. A network name from
+   * `config()` should pass `isSignInNetwork` first.
    */
   verify(
     proof: SignInProof,
     issued: SignInChallenge,
     options: { network: SignInNetwork },
   ): SignInResult {
+    if (!isObject(proof) || !isObject(issued) || !isObject(options)) {
+      return { ok: false, reason: "malformed" };
+    }
     if (
       typeof proof.address !== "string" ||
       typeof proof.signature !== "string" ||
@@ -186,7 +200,7 @@ export const signIn = {
       return { ok: false, reason: "malformed" };
     }
     try {
-      return { ok: true, address: check(proof, issued, options.network) };
+      return { ok: true, address: checkProof(proof, issued, options.network) };
     } catch (error) {
       if (error instanceof Rejected) return { ok: false, reason: error.reason };
       throw error;
@@ -194,7 +208,7 @@ export const signIn = {
   },
 };
 
-function check(
+function checkProof(
   proof: SignInProof,
   issued: SignInChallenge,
   network: SignInNetwork,
@@ -214,8 +228,11 @@ function check(
   ) {
     reject("malformed");
   }
-  // A hashed payload would sign a digest, not the nonce.
-  if (unprotected.has("hashed")) reject("malformed");
+  // A hashed payload would sign a digest, not the nonce. Wallets send
+  // `hashed: false`, which is the same as no flag.
+  if (unprotected.has("hashed") && unprotected.get("hashed") !== false) {
+    reject("malformed");
+  }
   if (signature.length !== 64) reject("malformed");
 
   const claimed = addressBytes(proof.address, NETWORK_NIBBLE[network]);

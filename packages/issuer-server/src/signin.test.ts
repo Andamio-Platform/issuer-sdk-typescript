@@ -4,8 +4,13 @@ import { blake2b } from "@noble/hashes/blake2.js";
 import { encode } from "cborg";
 import { describe, expect, it } from "vitest";
 
-import { bech32Encode } from "./bech32.js";
-import { signIn, type SignInNetwork, type SignInProof } from "./signin.js";
+import { bech32Encode } from "./test/bech32-fixture.js";
+import {
+  isSignInNetwork,
+  signIn,
+  type SignInNetwork,
+  type SignInProof,
+} from "./signin.js";
 
 const DOMAIN = "app.example.test";
 const LABEL = `${DOMAIN} asks you to sign in. This proves the wallet is yours and moves no funds. Nonce: `;
@@ -64,6 +69,8 @@ interface SignOptions {
   /** The address string the proof claims. */
   claimed?: string;
   payload?: Uint8Array;
+  /** The unprotected header map; empty by default. */
+  unprotected?: Map<string, unknown>;
 }
 
 /** A CIP-30 style proof: COSE_Sign1 over `payload`, COSE_Key for the key. */
@@ -84,7 +91,7 @@ function prove(options: SignOptions): SignInProof {
   const signature = sign(null, sigStructure, options.signer.privateKey);
   const sign1 = encode([
     protectedBytes,
-    new Map(),
+    options.unprotected ?? new Map(),
     payload,
     Uint8Array.from(signature),
   ]);
@@ -138,6 +145,15 @@ describe("signIn.challenge", () => {
     expect(expires - Date.now()).toBeLessThanOrEqual(1000);
   });
 
+  it.each([0, -1, Number.NaN, Number.POSITIVE_INFINITY])(
+    "throws a TypeError for ttlMs %s",
+    (ttlMs) => {
+      expect(() => signIn.challenge({ domain: DOMAIN, ttlMs })).toThrow(
+        TypeError,
+      );
+    },
+  );
+
   it.each([
     { name: "no domain", value: undefined },
     { name: "an empty domain", value: "" },
@@ -182,6 +198,27 @@ describe("signIn.verify: accepts", () => {
   }
 });
 
+describe("signIn.verify: accepts a wallet's unprotected header", () => {
+  it("accepts hashed:false, which Mesh sends on every signature", () => {
+    const signer = keys();
+    const header = addressBytes(
+      0,
+      1,
+      paymentHash(signer.publicBytes),
+      new Uint8Array(28).fill(7),
+    );
+    const proof = prove({
+      signer,
+      header,
+      unprotected: new Map([["hashed", false]]),
+    });
+    expect(signIn.verify(proof, ISSUED, { network: "mainnet" })).toEqual({
+      ok: true,
+      address: proof.address,
+    });
+  });
+});
+
 describe("signIn.verify: rejects", () => {
   const signer = keys();
   const payment = paymentHash(signer.publicBytes);
@@ -189,6 +226,47 @@ describe("signIn.verify: rejects", () => {
   const valid = (): SignInProof => prove({ signer, header });
   const check = (proof: SignInProof, issued = ISSUED, network = "mainnet") =>
     signIn.verify(proof, issued, { network: network as "mainnet" });
+
+  it.each([
+    { value: true },
+    { value: 0 },
+    { value: "false" },
+    { value: null },
+  ])("malformed: an unprotected hashed of $value", ({ value }) => {
+    const proof = prove({
+      signer,
+      header,
+      unprotected: new Map([["hashed", value]]),
+    });
+    expect(check(proof)).toEqual({ ok: false, reason: "malformed" });
+  });
+
+  it("malformed: a type 0 address of 29 bytes, correctly signed", () => {
+    const proof = prove({ signer, header: addressBytes(0, 1, payment) });
+    expect(check(proof)).toEqual({ ok: false, reason: "malformed" });
+  });
+
+  it("malformed: an addr_test hrp on a mainnet network nibble", () => {
+    const proof = prove({
+      signer,
+      header,
+      claimed: bech32Encode("addr_test", header),
+    });
+    expect(check(proof)).toEqual({ ok: false, reason: "malformed" });
+  });
+
+  it("malformed: an addr hrp on a preprod network nibble", () => {
+    const preprod = addressBytes(0, 0, payment, new Uint8Array(28).fill(7));
+    const proof = prove({
+      signer,
+      header: preprod,
+      claimed: bech32Encode("addr", preprod),
+    });
+    expect(check(proof, ISSUED, "preprod")).toEqual({
+      ok: false,
+      reason: "malformed",
+    });
+  });
 
   it("expired: the expiry has passed", () => {
     const past = {
@@ -409,6 +487,19 @@ describe("signIn.verify: rejects", () => {
   });
 });
 
+describe("isSignInNetwork", () => {
+  it.each([
+    { value: "mainnet", ok: true },
+    { value: "preprod", ok: true },
+    { value: "testnet", ok: false },
+    { value: "toString", ok: false },
+    { value: undefined, ok: false },
+    { value: null, ok: false },
+  ])("is $ok for $value", ({ value, ok }) => {
+    expect(isSignInNetwork(value)).toBe(ok);
+  });
+});
+
 describe("signIn.verify: input types and binding", () => {
   const signer = keys();
   const header = addressBytes(
@@ -436,10 +527,35 @@ describe("signIn.verify: input types and binding", () => {
   );
 
   it.each([
+    {
+      name: "a null proof",
+      run: () =>
+        signIn.verify(null as unknown as SignInProof, ISSUED, {
+          network: "mainnet",
+        }),
+    },
+    {
+      name: "an undefined issued",
+      run: () =>
+        signIn.verify(proof, undefined as unknown as typeof ISSUED, {
+          network: "mainnet",
+        }),
+    },
+    {
+      name: "undefined options",
+      run: () =>
+        signIn.verify(proof, ISSUED, undefined as unknown as { network: "mainnet" }),
+    },
+  ])("malformed, not a throw, for $name", ({ run }) => {
+    expect(run()).toEqual({ ok: false, reason: "malformed" });
+  });
+
+  it.each([
     { field: "nonce", value: 1 },
     { field: "nonce", value: undefined },
     { field: "expires_at", value: 1e12 },
     { field: "expires_at", value: undefined },
+    { field: "expires_at", value: "not-a-date" },
   ])(
     "malformed, not a throw, when issued.$field is $value",
     ({ field, value }) => {

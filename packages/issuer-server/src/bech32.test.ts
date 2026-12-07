@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { bech32Decode, bech32Encode, fromWords } from "./bech32.js";
+import { bech32Decode, fromWords } from "./bech32.js";
+import { bech32Encode } from "./test/bech32-fixture.js";
 
 describe("bech32Decode", () => {
   it("accepts the BIP-173 vectors", () => {
