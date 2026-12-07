@@ -22,10 +22,11 @@ export type SubmitRefusalCode =
   | "BUILD_EXPIRED"
   | "BUILD_NOT_FOUND"
   | "TRANSACTION_FAILED"
+  | "MISSING_SIGNATURE"
   | "QUOTA_EXHAUSTED"
   | "ACCOUNT_DISABLED";
 
-/** A write's status after a submit: `submitted` has the hash, `unknown` needs a look at the chain, `refused` needs a new build or a new quota. */
+/** A write's status after a submit: `submitted` has the hash, `unknown` needs a look at the chain, `refused` needs a signature, a new build or a new quota. */
 export type SubmitResult =
   | { status: "submitted"; pending: Pending & { tx_hash: string } }
   | { status: "unknown"; pending: Pending }
@@ -79,11 +80,16 @@ export interface Flows {
    * submit that is `unknown` may still have landed: no answer, an answer that
    * cannot be used, 409 ALREADY_SUBMITTED, 502 SUBMISSION_ERROR, a 502, 503
    * or 504 with no error code, or an abort of `signal` after the request was
-   * sent (the API may still send it). A 503 SERVICE_UNAVAILABLE
-   * means the API key could not be checked, so nothing was submitted: it
-   * throws. A transaction too large for the network is refused before it is
-   * sent, as TRANSACTION_FAILED with `rebuild`: build it again with less
+   * sent (the API may still send it). A transaction with no signature is
+   * refused as MISSING_SIGNATURE without `rebuild`: sign the same build and
+   * send it again. A transaction too large for the network is refused before
+   * it is sent, as TRANSACTION_FAILED with `rebuild`: build it again with less
    * content. `check` the pending record before sending the transaction again.
+   *
+   * Throws `IssuerApiError` for 400 BAD_REQUEST (an unparseable body, an
+   * empty `tx`, or a `tx` that is not a valid transaction), 401, 403, 500,
+   * 503 SERVICE_UNAVAILABLE (the API key could not be checked, so nothing was
+   * submitted), and any other code the SDK does not know.
    */
   submit(
     signedTx: string,
@@ -166,6 +172,8 @@ const SUBMIT_REFUSALS: readonly SubmitRefusal[] = [
   [410, "BUILD_EXPIRED", true],
   [404, "BUILD_NOT_FOUND", true],
   TRANSACTION_FAILED,
+  // Refused before the build is consumed: the same build, signed, can be sent again.
+  [400, "MISSING_SIGNATURE", false],
   [402, "QUOTA_EXHAUSTED", false],
   [402, "ACCOUNT_DISABLED", false],
 ];

@@ -75,6 +75,7 @@ describe("submit", () => {
     { code: "BUILD_EXPIRED", status: 410, rebuild: true },
     { code: "BUILD_NOT_FOUND", status: 404, rebuild: true },
     { code: "TRANSACTION_FAILED", status: 400, rebuild: true },
+    { code: "MISSING_SIGNATURE", status: 400, rebuild: false },
     { code: "QUOTA_EXHAUSTED", status: 402, rebuild: false },
     { code: "ACCOUNT_DISABLED", status: 402, rebuild: false },
   ])(
@@ -95,10 +96,6 @@ describe("submit", () => {
     {
       name: "503 SERVICE_UNAVAILABLE: the API key could not be checked, nothing was sent",
       answer: errorAnswer(503, "SERVICE_UNAVAILABLE"),
-    },
-    {
-      name: "400 MISSING_SIGNATURE",
-      answer: errorAnswer(400, "MISSING_SIGNATURE"),
     },
     { name: "401", answer: errorAnswer(401, "UNAUTHORIZED") },
     { name: "403", answer: errorAnswer(403, "FORBIDDEN") },
