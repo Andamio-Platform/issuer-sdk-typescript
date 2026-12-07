@@ -38,8 +38,5 @@
   "dependencies": {
     "@noble/hashes": "^2.5.0",
     "cborg": "^7.0.0"
-  },
-  "devDependencies": {
-    "@meshsdk/core-cst": "2.0.1"
   }
 }

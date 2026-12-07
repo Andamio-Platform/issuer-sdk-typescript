@@ -1,85 +1,62 @@
-// Signs with Mesh's CIP-8 `signData` and checks the proof with `signIn.verify`,
-// so a change in either side that breaks wallet interop fails here. Mesh is a
-// devDependency only: nothing in the published package imports it.
-import {
-  Bip32PrivateKey,
-  buildBaseAddress,
-  buildEnterpriseAddress,
-  buildKeys,
-  Crypto,
-  Hash28ByteBase16,
-  deserializeAddress,
-  signData,
-} from "@meshsdk/core-cst";
+// Golden CIP-8 proofs made by another implementation (the fixture's `generator`
+// names it), checked with `signIn.verify`, so a change on our side that breaks
+// wallet interop fails here. Ed25519 signing is deterministic: regenerating the
+// fixture with the same key and nonce gives the same bytes.
+import { readFileSync } from "node:fs";
+
 import { describe, expect, it } from "vitest";
 
-import { signIn } from "./signin.js";
+import { signIn, type SignInNetwork } from "./signin.js";
 
-const DOMAIN = "app.example.test";
-// The wallet root of a fixed test mnemonic: 24 words, "abandon" … "art", whose
-// entropy is 32 zero bytes. Derived as Mesh's `resolvePrivateKey` derives it.
-await Crypto.ready();
-const root = Bip32PrivateKey.fromBip39Entropy(Buffer.alloc(32), "").hex();
-const { paymentKey, stakeKey } = buildKeys(root, 0, 0);
-const paymentHash = Hash28ByteBase16(paymentKey.toPublic().hash().hex());
-const stakeHash = Hash28ByteBase16(stakeKey.toPublic().hash().hex());
-
-const PREPROD = 0;
-const MAINNET = 1;
-
-const addresses = [
-  {
-    name: "a base address",
-    build: (network: number) =>
-      buildBaseAddress(network, paymentHash, stakeHash).toAddress().toBech32(),
-  },
-  {
-    name: "an enterprise address",
-    build: (network: number) =>
-      buildEnterpriseAddress(network, paymentHash).toAddress().toBech32(),
-  },
-];
-
-/** The CIP-30 `signData` answer for `nonce`, as a wallet returns it: the payload is hex. */
-function walletProof(address: string, nonce: string) {
-  const { key, signature } = signData(
-    Buffer.from(nonce, "utf8").toString("hex"),
-    { key: paymentKey, address: deserializeAddress(address) },
-  );
-  return { address, signature, key };
+interface Vector {
+  name: string;
+  network: SignInNetwork;
+  address: string;
+  nonce: string;
+  signature: string;
+  key: string;
 }
 
-describe("Mesh signData against signIn.verify", () => {
-  it.each(addresses)(
-    "accepts $name on preprod, returned in lowercase",
-    ({ build }) => {
-      const address = build(PREPROD);
-      const issued = signIn.challenge({ domain: DOMAIN });
-      expect(
-        signIn.verify(walletProof(address, issued.nonce), issued, {
-          network: "preprod",
-        }),
-      ).toEqual({ ok: true, address: address.toLowerCase() });
-    },
-  );
+const { vectors } = JSON.parse(
+  readFileSync(
+    new URL("./test/fixtures/mesh-signdata.json", import.meta.url),
+    "utf8",
+  ),
+) as { vectors: Vector[] };
 
-  it("refuses a preprod proof checked as mainnet with wrong_network", () => {
-    const address = addresses[0]!.build(PREPROD);
-    const issued = signIn.challenge({ domain: DOMAIN });
+// The fixture's nonce never expires here.
+const issuedFor = (v: Vector) => ({
+  nonce: v.nonce,
+  expires_at: "9999-12-31T23:59:59.000Z",
+});
+const proofOf = (v: Vector) => ({
+  address: v.address,
+  signature: v.signature,
+  key: v.key,
+});
+const other = (network: SignInNetwork): SignInNetwork =>
+  network === "mainnet" ? "preprod" : "mainnet";
+
+describe("golden signData proofs against signIn.verify", () => {
+  it.each(vectors)("accepts the $name, returned in lowercase", (v) => {
     expect(
-      signIn.verify(walletProof(address, issued.nonce), issued, {
-        network: "mainnet",
-      }),
+      signIn.verify(proofOf(v), issuedFor(v), { network: v.network }),
+    ).toEqual({ ok: true, address: v.address.toLowerCase() });
+  });
+
+  it.each(vectors)("refuses the $name on the other network", (v) => {
+    expect(
+      signIn.verify(proofOf(v), issuedFor(v), { network: other(v.network) }),
     ).toEqual({ ok: false, reason: "wrong_network" });
   });
 
-  it("refuses a mainnet proof checked as preprod with wrong_network", () => {
-    const address = addresses[0]!.build(MAINNET);
-    const issued = signIn.challenge({ domain: DOMAIN });
+  it.each(vectors)("refuses the $name for another nonce", (v) => {
     expect(
-      signIn.verify(walletProof(address, issued.nonce), issued, {
-        network: "preprod",
-      }),
-    ).toEqual({ ok: false, reason: "wrong_network" });
+      signIn.verify(
+        proofOf(v),
+        { ...issuedFor(v), nonce: `${v.nonce}0` },
+        { network: v.network },
+      ),
+    ).toEqual({ ok: false, reason: "nonce_mismatch" });
   });
 });
