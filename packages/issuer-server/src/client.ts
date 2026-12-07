@@ -1,5 +1,9 @@
-import { IssuerResponseError } from "./errors.js";
-import type { IssuerMeta } from "./generated/contract.js";
+import {
+  IssuerApiError,
+  IssuerConnectionError,
+  IssuerResponseError,
+} from "./errors.js";
+import type { AccountActivityItem, IssuerMeta } from "./generated/contract.js";
 import {
   call,
   operations,
@@ -7,7 +11,7 @@ import {
   type Input,
   type Output,
 } from "./operations.js";
-import { serverTime, type Pending } from "./pending.js";
+import { serverTime, type AccountPending, type Pending } from "./pending.js";
 import {
   BASE_PATH,
   createTransport,
@@ -46,8 +50,107 @@ export interface PagedMethod<I, R extends ListBody> extends Method<I, R> {
   ): AsyncGenerator<NonNullable<R["data"]>[number], void, undefined>;
 }
 
-/** What a build's write is about. */
-type Described = Omit<Pending, "alias" | "since" | "tx_hash">;
+/** What a build's write is about: a build's pending record without the fields the client adds. */
+type Described = Pending extends infer P
+  ? P extends { kind: "account_create" }
+    ? never
+    : Omit<P, "v" | "alias" | "since" | "tx_hash">
+  : never;
+
+/** A write's status after a submit: `submitted` has the hash, `unknown` needs a look at the chain, `refused` needs a new build or a new quota. */
+export type SubmitResult =
+  | { status: "submitted"; pending: Pending }
+  | { status: "unknown"; pending: Pending }
+  | { status: "refused"; code: string; rebuild: boolean };
+
+/** An account creation's status. */
+export type AccountResult =
+  | { status: "exists"; alias: string }
+  | { status: "taken" }
+  | { status: "created"; pending: AccountPending }
+  | { status: "unknown"; pending: AccountPending };
+
+/** Whether a write has landed in the caller's activity or account list. */
+export type Settlement = "landed" | "pending";
+
+/** The end of a wait: the write landed, or the wait gave up first. */
+export type WaitResult = "landed" | "stalled";
+
+export interface WaitOptions {
+  /** Time between checks, in milliseconds: finite and above 0. Defaults to 5 s. */
+  intervalMs?: number;
+  /** How long to wait before giving up, in milliseconds: finite and above 0. Defaults to 10 min. */
+  timeoutMs?: number;
+  /** Aborts the wait; it then throws the signal's `reason`. */
+  signal?: AbortSignal;
+}
+
+/** The submit answers that refuse the write, by error code: the code, and whether a rebuild helps. */
+const SUBMIT_REFUSALS: readonly (readonly [number, string, boolean])[] = [
+  [410, "BUILD_EXPIRED", true],
+  [404, "BUILD_NOT_FOUND", true],
+  [400, "TRANSACTION_FAILED", true],
+  [402, "QUOTA_EXHAUSTED", false],
+  [402, "ACCOUNT_DISABLED", false],
+];
+
+const isApiError = (error: unknown, status: number, code?: string): boolean =>
+  error instanceof IssuerApiError &&
+  error.status === status &&
+  (code === undefined || error.code === code);
+
+/** Whether a write in the activity is the one a pending record describes. */
+function isWrite(
+  pending: Exclude<Pending, { kind: "account_create" }>,
+  row: AccountActivityItem,
+  since: number,
+): boolean {
+  if (pending.tx_hash !== undefined) {
+    return row.tx_hash === pending.tx_hash && row.kind === pending.kind;
+  }
+  if (
+    row.kind !== pending.kind ||
+    row.timestamp === undefined ||
+    Date.parse(row.timestamp) < since
+  ) {
+    return false;
+  }
+  switch (pending.kind) {
+    case "credential_create":
+    case "credential_remove":
+    case "evidence_submit":
+      return (
+        row.credential_hash !== undefined &&
+        pending.credential_hashes.includes(row.credential_hash)
+      );
+    case "evidence_approve":
+      return (
+        row.submission_author !== undefined &&
+        pending.learners.includes(row.submission_author)
+      );
+    default:
+      return true;
+  }
+}
+
+/** Resolves after `ms`, or rejects with the signal's reason when it aborts first. */
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(signal.reason);
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    function onAbort(): void {
+      clearTimeout(timer);
+      reject(signal?.reason);
+    }
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
 
 /** Credential hashes as the chain writes them: lowercase hex. */
 const hashes = (values: readonly string[]): string[] =>
@@ -91,6 +194,38 @@ export interface Issuer {
   config(options?: RequestOptions): Promise<Out<"issuer-v1-config-get">>;
   /** `GET /quota`: the API key's transaction allocations. */
   quota(options?: RequestOptions): Promise<Out<"issuer-v1-quota">>;
+  /**
+   * `POST /submit`: sends a signed transaction. Never throws for a status the
+   * caller can act on: a refused or unknown write comes back as a result. A
+   * submit that is `unknown` may still have landed; `check` the pending record
+   * before sending the transaction again.
+   */
+  submit(
+    signedTx: string,
+    pending: Pending,
+    options?: RequestOptions,
+  ): Promise<SubmitResult>;
+  /**
+   * Looks once for a build's write in the caller's activity, or for an
+   * account's creation in its address's account list. Pages the activity feed
+   * as far as the write could be: a page's oldest row older than `since` ends
+   * the search. Throws a `TypeError` for a record whose `v` is not 1.
+   *
+   * Without a `tx_hash`, a write is matched by its kind, its time (at or after
+   * `since`), and, where the record names them, its credential hashes or
+   * learners. A kind that names neither (`course_create`,
+   * `course_teachers_update`, `credential_claim`) matches any write of that
+   * kind on the same course at or after `since`. So two such writes in flight
+   * can match one landing. Submit gives a `tx_hash`, which removes the
+   * ambiguity.
+   */
+  check(pending: Pending, options?: RequestOptions): Promise<Settlement>;
+  /**
+   * Calls `check` until the write lands or `timeoutMs` passes. The first check
+   * runs at once. Errors from `check` propagate. A non-positive or non-finite
+   * `intervalMs` or `timeoutMs` throws a `TypeError` before any request.
+   */
+  wait(pending: Pending, options?: WaitOptions): Promise<WaitResult>;
   courses: {
     /** `GET /courses` */
     list: PagedMethod<
@@ -133,6 +268,18 @@ export interface Issuer {
       In<"issuer-v1-check-alias-availability">,
       Out<"issuer-v1-check-alias-availability">
     >;
+    /**
+     * Creates the account for `address` under `alias`, unless the address
+     * already holds an account or the alias is taken. Checks in that order:
+     * an `exists` answer comes from the address lookup, which runs first on
+     * every call, so a call repeated after `unknown` finds the account if it
+     * landed. `alias` in `exists` is the requested alias when listed, else
+     * the first account the address lists.
+     */
+    getOrCreate(
+      input: { address: string; alias: string },
+      options?: RequestOptions,
+    ): Promise<AccountResult>;
     /** `GET /accounts/{alias}/courses` */
     courses: PagedMethod<
       In<"issuer-v1-list-account-courses">,
@@ -261,17 +408,206 @@ export function client(transport: Transport): Issuer {
           requestId: response.headers.get("X-Request-Id"),
         });
       };
-      const pending: Pending = {
+      const pending = {
         ...describe(sent, answer, unusable),
+        v: 1,
         alias: (sent as { alias: string }).alias,
         since: serverTime(response.headers),
-      };
+      } as Pending;
       return { ...answer, pending };
     };
+
+  const submit = async (
+    signedTx: string,
+    pending: Pending,
+    options?: RequestOptions,
+  ): Promise<SubmitResult> => {
+    let answer: { tx_hash?: unknown };
+    try {
+      answer = (
+        await call(
+          transport,
+          operations["issuer-v1-submit"],
+          { tx: signedTx },
+          options,
+        )
+      ).body;
+    } catch (error) {
+      // No answer, an answer that cannot be read, or an answer that leaves the
+      // write's state open: the caller checks the chain before it acts.
+      if (
+        error instanceof IssuerConnectionError ||
+        error instanceof IssuerResponseError ||
+        isApiError(error, 503) ||
+        isApiError(error, 409, "ALREADY_SUBMITTED") ||
+        isApiError(error, 502, "SUBMISSION_ERROR")
+      ) {
+        return { status: "unknown", pending };
+      }
+      for (const [status, code, rebuild] of SUBMIT_REFUSALS) {
+        if (isApiError(error, status, code)) {
+          return { status: "refused", code, rebuild };
+        }
+      }
+      throw error;
+    }
+    if (typeof answer.tx_hash !== "string" || answer.tx_hash === "") {
+      return { status: "unknown", pending };
+    }
+    return {
+      status: "submitted",
+      pending: { ...pending, tx_hash: answer.tx_hash },
+    };
+  };
+
+  const getOrCreate = async (
+    input: { address: string; alias: string },
+    options?: RequestOptions,
+  ): Promise<AccountResult> => {
+    const { address, alias } = input;
+    const listed = (await body("issuer-v1-accounts-get")({ address }, options))
+      .data?.accounts;
+    if (listed && listed.length > 0) {
+      return {
+        status: "exists",
+        alias: listed.includes(alias) ? alias : (listed[0] ?? alias),
+      };
+    }
+    const availabilityOp = operations["issuer-v1-check-alias-availability"];
+    const lookup = await call(transport, availabilityOp, { alias }, options);
+    const available = lookup.body.data?.available;
+    if (typeof available !== "boolean") {
+      throw new IssuerResponseError({
+        status: lookup.status,
+        message: `HTTP ${lookup.status} from ${availabilityOp.method} ${BASE_PATH}${availabilityOp.path}: the answer names no boolean available`,
+        requestId: lookup.headers.get("X-Request-Id"),
+      });
+    }
+    if (!available) return { status: "taken" };
+
+    // The local clock, read before the request, stands in for the server's
+    // when no answer arrives.
+    const sentAt = new Date().toISOString();
+    const pendingFor = (since: string, tx_hash?: string): AccountPending => ({
+      v: 1,
+      kind: "account_create",
+      address,
+      alias,
+      since,
+      ...(tx_hash !== undefined && { tx_hash }),
+    });
+    try {
+      const response = await call(
+        transport,
+        operations["issuer-v1-accounts-create"],
+        { alias, receiver_address: address },
+        options,
+      );
+      const tx_hash = response.body.tx_hash;
+      return {
+        status: "created",
+        pending: pendingFor(
+          serverTime(response.headers),
+          typeof tx_hash === "string" && tx_hash !== "" ? tx_hash : undefined,
+        ),
+      };
+    } catch (error) {
+      // No answer, or a 2xx that cannot be used: the write may have landed.
+      if (
+        error instanceof IssuerConnectionError ||
+        error instanceof IssuerResponseError ||
+        isApiError(error, 409, "ALREADY_SUBMITTED") ||
+        isApiError(error, 502, "SUBMISSION_ERROR")
+      ) {
+        return { status: "unknown", pending: pendingFor(sentAt) };
+      }
+      if (isApiError(error, 409, "ALIAS_NOT_AVAILABLE")) {
+        return { status: "taken" };
+      }
+      throw error;
+    }
+  };
+
+  const check = async (
+    pending: Pending,
+    options?: RequestOptions,
+  ): Promise<Settlement> => {
+    const version: unknown = (pending as { v?: unknown }).v;
+    if (version !== 1) {
+      throw new TypeError(
+        `unsupported pending record: version ${version === undefined ? "none" : String(version)}, expected 1`,
+      );
+    }
+    if (pending.kind === "account_create") {
+      const listed = (
+        await body("issuer-v1-accounts-get")(
+          { address: pending.address },
+          options,
+        )
+      ).data?.accounts;
+      return listed?.includes(pending.alias) ? "landed" : "pending";
+    }
+    const since = Date.parse(pending.since);
+    const feed = body("issuer-v1-list-account-activity");
+    let cursor: string | undefined;
+    for (;;) {
+      const page = await feed(
+        {
+          alias: pending.alias,
+          course_id: pending.course_id,
+          limit: 100,
+          ...(cursor !== undefined && { cursor }),
+        },
+        options,
+      );
+      const items = page.data ?? [];
+      if (items.some((row) => isWrite(pending, row, since))) return "landed";
+      const oldest = items[items.length - 1]?.timestamp;
+      if (
+        items.length === 0 ||
+        (oldest !== undefined && Date.parse(oldest) < since)
+      ) {
+        return "pending";
+      }
+      const next = page.meta?.pagination;
+      if (!next?.has_more || next.next_cursor === undefined) return "pending";
+      cursor = next.next_cursor;
+    }
+  };
+
+  const wait = async (
+    pending: Pending,
+    options: WaitOptions = {},
+  ): Promise<WaitResult> => {
+    const { intervalMs = 5000, timeoutMs = 600000, signal } = options;
+    for (const [name, value] of [
+      ["intervalMs", intervalMs],
+      ["timeoutMs", timeoutMs],
+    ] as const) {
+      if (!Number.isFinite(value) || value <= 0) {
+        throw new TypeError(`${name} must be a finite number above 0`);
+      }
+    }
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      signal?.throwIfAborted();
+      const settled = await check(
+        pending,
+        signal === undefined ? undefined : { signal },
+      );
+      if (settled === "landed") return "landed";
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) return "stalled";
+      await sleep(Math.min(intervalMs, remaining), signal);
+    }
+  };
 
   return {
     config: (options) => body("issuer-v1-config-get")(undefined, options),
     quota: (options) => body("issuer-v1-quota")(undefined, options),
+    submit,
+    check,
+    wait,
     courses: {
       list: paged("issuer-v1-list-courses"),
       get: body("issuer-v1-get-course"),
@@ -285,6 +621,7 @@ export function client(transport: Transport): Issuer {
     },
     accounts: {
       availability: body("issuer-v1-check-alias-availability"),
+      getOrCreate,
       courses: paged("issuer-v1-list-account-courses"),
       credentials: paged("issuer-v1-list-account-credentials"),
       submissions: paged("issuer-v1-list-account-submissions"),
@@ -309,12 +646,16 @@ export function client(transport: Transport): Issuer {
       })),
       createCredentials: build(
         "issuer-v1-credentials-create",
-        (input, answer) => ({
+        (input, answer, unusable) => ({
           kind: "credential_create",
           course_id: input.course_id,
-          ...(answer.credential_hashes && {
-            credential_hashes: hashes(answer.credential_hashes),
-          }),
+          // The gateway always names them on a 200; without them the write
+          // cannot be found.
+          credential_hashes: hashes(
+            Array.isArray(answer.credential_hashes)
+              ? answer.credential_hashes
+              : unusable("the answer names no credential_hashes"),
+          ),
         }),
       ),
       removeCredentials: build("issuer-v1-credentials-remove", (input) => ({

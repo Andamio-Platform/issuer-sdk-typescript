@@ -33,5 +33,9 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@noble/hashes": "^2.5.0",
+    "cborg": "^7.0.0"
   }
 }
