@@ -13,6 +13,45 @@ package behind.
 
 Status: in development, not yet published.
 
+## Browser signers
+
+`createSocialSigner` signs through UTXOS's hosted window; `createBrowserWalletSigner`
+through a CIP-30 wallet, by its id on `window.cardano` (the `id` of an entry from
+`MeshCardanoBrowserWallet.getInstalledWallets()` in `@meshsdk/wallet`, or a key
+of `window.cardano`). Call `connect()`, `signIn()` and `sign()` from
+a click: browsers block wallet windows otherwise.
+
+A failed call throws a `SignerError` with a `code`:
+
+| Code            | Meaning                                                                                       |
+| --------------- | --------------------------------------------------------------------------------------------- |
+| `declined`      | The user closed or declined the wallet's prompt. Retryable.                                   |
+| `popup_blocked` | Social signer only: the browser blocked UTXOS's window. Retry from a click.                   |
+| `busy`          | Another call on this signer is still open. That call is unaffected.                           |
+| `wrong_network` | The wallet is on another network than the signer's.                                           |
+| `wrong_address` | The wallet does not hold the session's address.                                               |
+| `not_connected` | `signIn()` or `sign()` before a successful `connect()`.                                       |
+| `refused`       | Any other wallet failure. Handle codes you don't know, which later versions may add, as this. |
+
+A browser wallet reports only mainnet or "a test network", so one on preview
+passes the `preprod` check; its transaction then fails at submit.
+
+### What the package contains
+
+`dist/index.js` is one ES module with its dependencies inlined (the UTXOS SDK,
+Mesh's wallet and Cardano serialization, cardano-sdk), so it needs no bundler
+setup, aliases or polyfills. `dist/THIRD_PARTY_NOTICES.md` lists every bundled
+package with its version and licence, and `dist/index.js.map` maps the bundle
+back to their sources.
+
+Because those packages are inlined, `npm audit` in your project does not list
+them. This repository's CI audits every package in the bundle and fails on a
+high or critical advisory.
+
+If your app also uses Mesh, it gets a second copy of it. That costs bundle size
+only: the signers take and return strings (CBOR hex and bech32), so no object
+from one copy reaches the other.
+
 ## Development
 
 Node 24 or later. `.nvmrc` holds the version CI uses for everything but the
