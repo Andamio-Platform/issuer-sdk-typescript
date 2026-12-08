@@ -1,0 +1,52 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>issuer-browser manual test</title>
+    <style>
+      body {
+        font: 14px system-ui;
+        margin: 2em;
+        max-width: 60em;
+      }
+      section {
+        border: 1px solid #ccc;
+        padding: 1em;
+        margin: 1em 0;
+      }
+      button {
+        margin: 0.2em;
+      }
+      pre {
+        background: #f4f4f4;
+        padding: 0.6em;
+        white-space: pre-wrap;
+        word-break: break-all;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>@andamio/issuer-browser: manual test (preprod)</h1>
+    <section>
+      <h2>Social login (UTXOS)</h2>
+      <button id="s-connect">1. Connect</button>
+      <button id="s-signin">2. Sign in</button>
+      <button id="s-sign">3. Sign tx</button>
+      <button id="s-cancel">4. Sign tx, then close the popup</button>
+    </section>
+    <section>
+      <h2>Browser wallet (CIP-30)</h2>
+      <label
+        >Wallet:
+        <select id="w-id"></select
+      ></label>
+      <button id="w-connect">1. Connect</button>
+      <button id="w-signin">2. Sign in</button>
+      <button id="w-sign">3. Sign tx</button>
+      <button id="w-cancel">4. Sign tx, then decline</button>
+    </section>
+    <h2>Log</h2>
+    <pre id="log"></pre>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

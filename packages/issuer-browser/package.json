@@ -13,12 +13,12 @@
   "files": [
     "dist",
     "src",
-    "!src/**/*.test.ts"
+    "!src/**/*.test.ts",
+    "!src/test/**"
   ],
-  "sideEffects": false,
-  "engines": {
-    "node": ">=24"
-  },
+  "sideEffects": [
+    "./dist/index.js"
+  ],
   "repository": {
     "type": "git",
     "url": "git+https://github.com/Andamio-Platform/issuer-sdk-typescript.git",
@@ -28,7 +28,16 @@
     "access": "public"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
-    "typecheck": "tsc -p tsconfig.json"
+    "build": "node build.mjs && tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json",
+    "check:smoke": "vitest run --config vitest.smoke.config.ts"
+  },
+  "devDependencies": {
+    "@meshsdk/core-cst": "1.9.0-beta.89",
+    "@meshsdk/wallet": "2.0.0-beta.5",
+    "@utxos/sdk": "0.2.9",
+    "buffer": "6.0.3",
+    "esbuild": "0.25.12",
+    "string_decoder": "0.10.31"
   }
 }
