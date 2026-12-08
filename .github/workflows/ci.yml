@@ -42,6 +42,8 @@ jobs:
       - run: npm run build
       # Installs the packed tarballs into a fresh project and imports them.
       - run: npm run check:pack
+      # Loads the built bundle in a browser-like page and runs social connect through UTXOS.
+      - run: npm run check:browser-smoke
 
   lint:
     name: Lint

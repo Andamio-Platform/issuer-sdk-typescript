@@ -9,6 +9,7 @@
 //
 // Usage: node scripts/ci/pack-check.mjs
 import { execFileSync } from "node:child_process";
+import { createRequire } from "node:module";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -54,16 +55,54 @@ try {
   );
 
   const names = PACKAGES.map((name) => `@andamio/${name}`);
+  // Both packages load in plain Node: issuer-browser's bundle replaces libsodium
+  // with a stand-in, so libsodium's Node-only loader is not in it.
+  // An unhandled rejection during import makes this run exit non-zero.
   writeFileSync(
     join(app, "import.mjs"),
-    names
-      .map(
-        (n, i) =>
-          `import * as p${i} from "${n}";\nconsole.log("${n}", Object.keys(p${i}));`,
-      )
-      .join("\n"),
+    `import * as server from "@andamio/issuer-server";
+import * as browser from "@andamio/issuer-browser";
+const names = Object.keys(browser).sort();
+const expected = ["SignerError", "createBrowserWalletSigner", "createSocialSigner"];
+if (JSON.stringify(names) !== JSON.stringify(expected)) {
+  throw new Error(\`@andamio/issuer-browser: exports \${names.join(", ")}\`);
+}
+console.log("@andamio/issuer-server", Object.keys(server).length, "exports");
+console.log("@andamio/issuer-browser", names.join(", "));
+`,
   );
-  process.stdout.write(run("node", ["import.mjs"], app));
+  // The bundle's storage dependency reads `localStorage` at import on Node 26 and
+  // prints an ExperimentalWarning. Silenced for this one child process only.
+  process.stdout.write(
+    run("node", ["--disable-warning=ExperimentalWarning", "import.mjs"], app),
+  );
+
+  // A browser integrator bundles the installed package with no setup: no
+  // aliases, overrides, polyfill plugins or externals. The bundler is the
+  // repo's pinned esbuild, and it must build the browser package without error.
+  // Loading and running the bundle is covered by the browser smoke test.
+  const { build } = createRequire(
+    join(root, "packages", "issuer-browser", "package.json"),
+  )("esbuild");
+  writeFileSync(
+    join(app, "browser-entry.js"),
+    `export * from "@andamio/issuer-browser";\n`,
+  );
+  const bundled = await build({
+    entryPoints: [join(app, "browser-entry.js")],
+    bundle: true,
+    platform: "browser",
+    format: "iife",
+    globalName: "andamioBrowser",
+    target: "es2023",
+    minify: true,
+    write: false,
+    logLevel: "silent",
+  });
+  const code = Buffer.from(bundled.outputFiles[0].contents).toString("utf8");
+  console.log(
+    `browser bundle: @andamio/issuer-browser builds with no config (${code.length} bytes minified)`,
+  );
 
   // Under the browser condition, a named import of the server package links
   // and then throws the server-only message.

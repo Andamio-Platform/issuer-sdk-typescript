@@ -76,6 +76,7 @@ jobs:
       - run: npm test
       - run: npm run build
       - run: npm run check:pack
+      - run: npm run check:browser-smoke
       - run: npm pack --workspace "$DIR" --pack-destination tarball
         env:
           DIR: ${{ steps.pkg.outputs.dir }}

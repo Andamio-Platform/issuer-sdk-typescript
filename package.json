@@ -19,7 +19,8 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "check:browser-isolation": "node scripts/ci/check-browser-isolation.mjs",
-    "check:pack": "node scripts/ci/pack-check.mjs"
+    "check:pack": "node scripts/ci/pack-check.mjs",
+    "check:browser-smoke": "npm run check:smoke --workspace @andamio/issuer-browser"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
