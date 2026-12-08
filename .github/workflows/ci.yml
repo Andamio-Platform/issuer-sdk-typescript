@@ -70,9 +70,15 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc
+          cache: npm
       # Blocking: a high or critical advisory in a runtime dependency fails
       # the check unless scripts/ci/audit-allowlist.json covers it, and so
-      # does an allowlist entry the audit no longer reports. Dev dependencies
-      # and moderates don't gate. Reads package-lock.json, so no npm ci.
+      # does an allowlist entry the audit no longer reports. Moderates don't gate.
       - run: npm audit --omit=dev --json > audit.json || true
       - run: node scripts/ci/audit-check.mjs audit.json scripts/ci/audit-allowlist.json
+      # The same gate over every package the browser bundle includes: they are
+      # dev dependencies, which the check above leaves out.
+      - run: npm ci
+      - run: npm audit --json > audit-all.json || true
+      - run: node packages/issuer-browser/build.mjs bundle-meta.json
+      - run: node scripts/ci/audit-check.mjs audit-all.json scripts/ci/audit-bundle-allowlist.json bundle-meta.json

@@ -6,6 +6,13 @@
 // Usage: npm audit --omit=dev --json > audit.json || true
 //        node scripts/ci/audit-check.mjs audit.json scripts/ci/audit-allowlist.json
 //
+// The browser package bundles packages that are dev dependencies here, which
+// --omit=dev leaves out. To gate them, audit everything and pass the bundle's
+// esbuild metafile: only the install paths the bundle includes then count.
+//        npm audit --json > audit-all.json || true
+//        node packages/issuer-browser/build.mjs meta.json
+//        node scripts/ci/audit-check.mjs audit-all.json scripts/ci/audit-bundle-allowlist.json meta.json
+//
 // The allowlist is a JSON array, one entry per advisory and install path as
 // this script prints them; a missing file is an empty list:
 //   [{ "advisory": "GHSA-xxxx-xxxx-xxxx",
@@ -41,6 +48,21 @@ export function findings(audit) {
   return found;
 }
 
+// The install paths (node_modules/<name>, nested ones included) of every
+// package with a file in the bundle. Metafile inputs are relative to the repo
+// root, like npm's install paths.
+export function bundledPaths(metafile) {
+  const paths = new Set();
+  for (const input of Object.keys(metafile.inputs)) {
+    const at = input.lastIndexOf("node_modules/");
+    if (at === -1) continue;
+    const [scope, base] = input.slice(at + "node_modules/".length).split("/");
+    const name = scope.startsWith("@") ? `${scope}/${base}` : scope;
+    paths.add(input.slice(0, at) + "node_modules/" + name);
+  }
+  return paths;
+}
+
 const key = ({ advisory, path }) => `${advisory} ${path}`;
 
 // Malformed entries, then the findings the allowlist doesn't cover, the
@@ -72,7 +94,7 @@ export function check(found, allowlist) {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const [auditFile, allowFile] = process.argv.slice(2);
+  const [auditFile, allowFile, metafileFile] = process.argv.slice(2);
   const audit = JSON.parse(readFileSync(auditFile, "utf8"));
   // `|| true` in the workflow keeps npm's exit code from failing the step,
   // so a run that produced no report has to fail here.
@@ -85,10 +107,20 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const allowlist = existsSync(allowFile)
     ? JSON.parse(readFileSync(allowFile, "utf8"))
     : [];
-  const { problems, uncovered, stale, allowed } = check(
-    findings(audit),
-    allowlist,
-  );
+  let found = findings(audit);
+  if (metafileFile !== undefined) {
+    const inBundle = bundledPaths(
+      JSON.parse(readFileSync(metafileFile, "utf8")),
+    );
+    if (inBundle.size === 0) {
+      console.error(`${metafileFile} lists no bundled package`);
+      process.exit(2);
+    }
+    found = found.filter((f) => inBundle.has(f.path));
+  }
+  const scope =
+    metafileFile === undefined ? "a runtime dependency" : "a bundled package";
+  const { problems, uncovered, stale, allowed } = check(found, allowlist);
   const byKey = (a, b) => key(a).localeCompare(key(b));
 
   for (const p of problems) console.log(`allowlist: ${p}`);
@@ -114,6 +146,6 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   }
   if (problems.length || uncovered.length || stale.length) process.exit(1);
   console.log(
-    "\nNo high or critical advisory in a runtime dependency outside the allowlist.",
+    `\nNo high or critical advisory in ${scope} outside the allowlist.`,
   );
 }
