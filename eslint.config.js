@@ -31,8 +31,13 @@ export default tseslint.config(
     files: ["packages/issuer-browser/**"],
     languageOptions: { globals: globals.browser },
   },
+  // The manual test: a page in the browser, served by a Node script.
   {
-    files: ["packages/issuer-browser/manual-test/server.mjs"],
+    files: ["manual-test/src/**"],
+    languageOptions: { globals: globals.browser },
+  },
+  {
+    files: ["manual-test/server.mjs"],
     languageOptions: { globals: globals.node },
   },
 );

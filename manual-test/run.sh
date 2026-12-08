@@ -5,7 +5,7 @@ set -euo pipefail
 : "${UTXOS_PROJECT_ID:?set UTXOS_PROJECT_ID to a UTXOS project that allows the origin http://localhost:3001}"
 
 here=$(cd "$(dirname "$0")" && pwd)
-repo=$(cd "$here/../../.." && pwd)
+repo=$(cd "$here/.." && pwd)
 app=$(mktemp -d)
 
 (cd "$repo" && npm run build)

@@ -69,7 +69,7 @@ npm run format       # apply Prettier formatting
 ```
 
 To try the browser signers against a real UTXOS login and a real wallet, see
-[packages/issuer-browser/manual-test](packages/issuer-browser/manual-test/README.md).
+[manual-test](manual-test/README.md).
 
 Client naming and signature rules, and the steps for a new API operation, are
 in [CONTRIBUTING.md](CONTRIBUTING.md).

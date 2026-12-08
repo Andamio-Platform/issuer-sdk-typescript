@@ -36,7 +36,7 @@ const NONCE = "andamio-sign-in-nonce-7f3a";
 
 /** A real ed25519 key and the enterprise address its key hash makes (preprod). */
 function keyAndAddress(seedHex: string): {
-  key: Ed25519PrivateKey;
+  key: Ed25519PrivateKey; // gitleaks:allow (a type, not a value)
   address: Cardano.Address;
   bech32: string;
 } {
