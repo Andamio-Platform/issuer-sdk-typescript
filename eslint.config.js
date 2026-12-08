@@ -31,4 +31,8 @@ export default tseslint.config(
     files: ["packages/issuer-browser/**"],
     languageOptions: { globals: globals.browser },
   },
+  {
+    files: ["packages/issuer-browser/manual-test/server.mjs"],
+    languageOptions: { globals: globals.node },
+  },
 );
