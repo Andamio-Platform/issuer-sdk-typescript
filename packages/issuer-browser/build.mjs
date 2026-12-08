@@ -228,16 +228,19 @@ function notices(bundled) {
       const pkg = readJson(join(root, dir, "package.json"));
       const id = `${pkg.name}@${pkg.version}`;
       if (entries.has(id)) continue;
-      const file = readdirSync(join(root, dir)).find((f) =>
-        /^(licen[cs]e|copying)/i.test(f),
-      );
+      // Every licence file: a dual-licensed package can ship one per licence.
+      const files = readdirSync(join(root, dir))
+        .filter((f) => /^(licen[cs]e|copying)/i.test(f))
+        .sort();
       entries.set(id, {
         id,
         license: pkg.license ?? "not declared",
         text:
-          file === undefined
+          files.length === 0
             ? undefined
-            : readFileSync(join(root, dir, file), "utf8").trim(),
+            : files
+                .map((f) => readFileSync(join(root, dir, f), "utf8").trim())
+                .join("\n\n"),
       });
     }
   }

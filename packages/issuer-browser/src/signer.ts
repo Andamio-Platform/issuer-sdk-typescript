@@ -17,6 +17,7 @@ const NETWORKS: readonly string[] = ["mainnet", "preprod"] satisfies Network[];
  * - `declined`: the user closed or declined the wallet's prompt. Retryable.
  * - `popup_blocked`: the browser blocked the social signer's window. Retry from a click.
  * - `busy`: another call on this signer is still open; that call is unaffected.
+ *   A wallet that never answers keeps the signer busy: create a new signer.
  */
 export type SignerErrorCode =
   | "declined"
@@ -104,7 +105,10 @@ export interface WalletAdapter {
   classify(error: unknown, operation: Operation): SignerErrorCode;
 }
 
-/** Builds the connect / signIn / sign triple over one wallet adapter. */
+/**
+ * Builds the connect / signIn / sign triple over one wallet adapter. Throws a
+ * TypeError when `network` is not one of the {@link Network} names.
+ */
 export function createSigner(
   options: SignerOptions,
   adapter: WalletAdapter,

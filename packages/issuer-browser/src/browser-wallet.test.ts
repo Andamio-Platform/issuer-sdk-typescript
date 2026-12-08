@@ -276,7 +276,13 @@ describe("createBrowserWalletSigner", () => {
       });
       await signer.connect();
 
-      await expect(signer.sign(tx)).resolves.toEqual(expect.any(String));
+      const signed = await signer.sign(tx);
+      expect(bodyHexOf(signed)).toBe(bodyHexOf(tx));
+      const vkeys = Serialization.Transaction.fromCbor(TxCBOR(signed))
+        .witnessSet()
+        .vkeys()
+        ?.toCore();
+      expect(vkeys).toEqual([vkeyWitnessFor(tx, key)]);
     });
 
     it("refuses a witness set that adds no vkey witness", async () => {

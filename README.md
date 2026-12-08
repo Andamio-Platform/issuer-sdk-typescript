@@ -21,17 +21,18 @@ through a CIP-30 wallet, by its id on `window.cardano` (the `id` of an entry fro
 of `window.cardano`). Call `connect()`, `signIn()` and `sign()` from
 a click: browsers block wallet windows otherwise.
 
-A failed call throws a `SignerError` with a `code`:
+A factory given a `network` other than `mainnet` or `preprod` throws a
+`TypeError`. A failed call throws a `SignerError` with a `code`:
 
-| Code            | Meaning                                                                                       |
-| --------------- | --------------------------------------------------------------------------------------------- |
-| `declined`      | The user closed or declined the wallet's prompt. Retryable.                                   |
-| `popup_blocked` | Social signer only: the browser blocked UTXOS's window. Retry from a click.                   |
-| `busy`          | Another call on this signer is still open. That call is unaffected.                           |
-| `wrong_network` | The wallet is on another network than the signer's.                                           |
-| `wrong_address` | The wallet does not hold the session's address.                                               |
-| `not_connected` | `signIn()` or `sign()` before a successful `connect()`.                                       |
-| `refused`       | Any other wallet failure. Handle codes you don't know, which later versions may add, as this. |
+| Code            | Meaning                                                                                                                  |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `declined`      | The user closed or declined the wallet's prompt. Retryable.                                                              |
+| `popup_blocked` | Social signer only: the browser blocked UTXOS's window. Retry from a click.                                              |
+| `busy`          | Another call on this signer is still open. That call is unaffected. If the wallet never answers it, create a new signer. |
+| `wrong_network` | The wallet is on another network than the signer's.                                                                      |
+| `wrong_address` | The wallet does not hold the session's address.                                                                          |
+| `not_connected` | `signIn()` or `sign()` before a successful `connect()`.                                                                  |
+| `refused`       | Any other wallet failure. Handle codes you don't know, which later versions may add, as this.                            |
 
 A browser wallet reports only mainnet or "a test network", so one on preview
 passes the `preprod` check; its transaction then fails at submit.

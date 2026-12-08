@@ -16,6 +16,9 @@ export default defineConfig({
   test: {
     projects: [
       {
+        test: { name: "scripts", root: "scripts", environment: "node" },
+      },
+      {
         test: {
           name: "issuer-server",
           root: "packages/issuer-server",
