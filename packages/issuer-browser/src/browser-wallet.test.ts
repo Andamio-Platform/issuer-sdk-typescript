@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, it } from "vitest";
 
-import { Serialization, TxCBOR } from "@meshsdk/core-cst";
+import { Cardano, Serialization, TxCBOR } from "@meshsdk/core-cst";
 
 import { createBrowserWalletSigner } from "./browser-wallet.js";
 import { SignerError } from "./signer.js";
 import {
+  addressHex,
   bodyHexOf,
   enterpriseAddress,
   installCip30Wallet,
@@ -244,6 +245,28 @@ describe("createBrowserWalletSigner", () => {
         used: [mine],
         change: other,
       });
+      const tx = unsignedTx(payTo);
+      api.signTx.mockResolvedValue(witnessSetHex([vkeyWitnessFor(tx, key)]));
+      const signer = createBrowserWalletSigner({
+        network: "preprod",
+        walletId: WALLET,
+        address: mine,
+      });
+      await signer.connect();
+
+      await expect(signer.sign(tx)).resolves.toEqual(expect.any(String));
+    });
+
+    it("skips a used address that has no bech32 form, such as a Byron address", async () => {
+      const api = installCip30Wallet(WALLET, {
+        networkId: 0,
+        used: [],
+        change: other,
+      });
+      const byron = Cardano.Address.fromBase58(
+        "Ae2tdPwUPEZFRbyhz3cpfC2CumGzNkFBN2L42rcUc2yjQpEkxDbkPodpMAi",
+      ).toBytes();
+      api.getUsedAddresses.mockResolvedValue([byron, addressHex(mine)]);
       const tx = unsignedTx(payTo);
       api.signTx.mockResolvedValue(witnessSetHex([vkeyWitnessFor(tx, key)]));
       const signer = createBrowserWalletSigner({

@@ -94,6 +94,24 @@ describe("createSocialSigner", () => {
       });
     });
 
+    it("answers a second call while the window is open with busy", async () => {
+      let resolveEnable: (wallet: Web3Wallet) => void = () => undefined;
+      vi.mocked(Web3Wallet.enable).mockReturnValueOnce(
+        new Promise<Web3Wallet>((resolve) => (resolveEnable = resolve)),
+      );
+      const signer = createSocialSigner({
+        network: "preprod",
+        projectId: "proj_1",
+      });
+
+      const first = signer.connect();
+      expect(await codeOf(signer.connect())).toBe("busy");
+      resolveEnable({ cardano: utxosWallet(mine) } as unknown as Web3Wallet);
+
+      await expect(first).resolves.toEqual({ address: mine });
+      expect(Web3Wallet.enable).toHaveBeenCalledTimes(1);
+    });
+
     it("enables mainnet with network id 1", async () => {
       enableResolves(utxosWallet(mainnetMine));
       const signer = createSocialSigner({

@@ -1,11 +1,19 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { Serialization, TxCBOR } from "@meshsdk/core-cst";
 
-import { addVkeyWitnesses, SignerError } from "./signer.js";
+import {
+  addVkeyWitnesses,
+  createSigner,
+  type Network,
+  SignerError,
+  type WalletPort,
+} from "./signer.js";
 import {
   bodyHexOf,
   enterpriseAddress,
+  POOL_RELAY,
+  populatedTx,
   testKey,
   unsignedTx,
   vkeyWitnessFor,
@@ -59,6 +67,149 @@ describe("addVkeyWitnesses", () => {
     const tx = unsignedTx(payTo);
     expectRefused(() => addVkeyWitnesses(tx, tx));
   });
+
+  it("keeps a body that is not canonical CBOR byte-for-byte", () => {
+    // The same body as an indefinite-length map: a re-encode would change it.
+    const canonical = unsignedTx(payTo);
+    const body = bodyHexOf(canonical);
+    expect(body.slice(0, 2)).toBe("a3");
+    const indefinite = `bf${body.slice(2)}ff`;
+    const tx = canonical.replace(body, indefinite);
+    expect(bodyHexOf(tx)).toBe(indefinite);
+
+    const signed = addVkeyWitnesses(
+      tx,
+      witnessSetHex([vkeyWitnessFor(tx, testKey())]),
+    );
+
+    expect(bodyHexOf(signed)).toBe(indefinite);
+    expect(signed.includes(indefinite)).toBe(true);
+  });
+
+  it("keeps existing witnesses, redeemers, metadata and pool relays", () => {
+    const existing: [string, string] = ["11".repeat(32), "22".repeat(64)];
+    const tx = populatedTx(existing);
+    const before = Serialization.Transaction.fromCbor(TxCBOR(tx));
+    const added = vkeyWitnessFor(tx, testKey());
+
+    const signed = addVkeyWitnesses(tx, witnessSetHex([added]));
+
+    const after = Serialization.Transaction.fromCbor(TxCBOR(signed));
+    expect(after.body().toCbor()).toBe(before.body().toCbor());
+    expect(after.witnessSet().vkeys()?.toCore()).toEqual([existing, added]);
+    expect(after.witnessSet().redeemers()?.toCbor()).toBe(
+      before.witnessSet().redeemers()?.toCbor(),
+    );
+    expect(after.auxiliaryData()?.toCbor()).toBe(
+      before.auxiliaryData()?.toCbor(),
+    );
+    const certificate = after.body().toCore().certificates?.[0];
+    expect(
+      certificate !== undefined && "poolParameters" in certificate
+        ? certificate.poolParameters.relays
+        : undefined,
+    ).toEqual([POOL_RELAY]);
+  });
+});
+
+const mine = enterpriseAddress("preprod", "aa");
+
+/** A wallet that holds `mine` on preprod; `overrides` replace its calls. */
+function fakePort(overrides: Partial<WalletPort> = {}): WalletPort {
+  return {
+    changeAddress: vi.fn(async () => mine),
+    heldAddresses: vi.fn(async () => [mine]),
+    onNetwork: vi.fn(async (network: Network) => network === "preprod"),
+    signData: vi.fn(async () => ({ signature: "84", key: "a4" })),
+    signTx: vi.fn(async () => "a0"),
+    ...overrides,
+  };
+}
+
+function signerOver(open: () => Promise<WalletPort>, address?: string) {
+  return createSigner(
+    { network: "preprod", address },
+    { open, classify: () => "refused" },
+  );
+}
+
+async function codeOf(promise: Promise<unknown>): Promise<string | undefined> {
+  const error: unknown = await promise.then(
+    () => undefined,
+    (e: unknown) => e,
+  );
+  expect(error).toBeInstanceOf(Error);
+  return error instanceof SignerError ? error.code : undefined;
+}
+
+describe("createSigner", () => {
+  it("rejects a network it does not serve", () => {
+    expect(() =>
+      createSigner(
+        { network: "preview" as Network },
+        { open: async () => fakePort(), classify: () => "refused" },
+      ),
+    ).toThrow(TypeError);
+  });
+
+  it("answers an overlapping call with busy and leaves the open one alone", async () => {
+    let release: (port: WalletPort) => void = () => undefined;
+    const signer = signerOver(
+      () => new Promise<WalletPort>((resolve) => (release = resolve)),
+      mine,
+    );
+
+    const first = signer.connect();
+    expect(await codeOf(signer.connect())).toBe("busy");
+    expect(await codeOf(signer.signIn("n"))).toBe("busy");
+    expect(await codeOf(signer.sign("84"))).toBe("busy");
+    release(fakePort());
+
+    await expect(first).resolves.toEqual({ address: mine });
+    // The signer takes calls again once the open one settles.
+    await expect(signer.signIn("n")).resolves.toMatchObject({ address: mine });
+  });
+
+  it("checks for the session address before the connection", async () => {
+    const signer = signerOver(async () => fakePort());
+
+    await expect(signer.sign("84")).rejects.toBeInstanceOf(TypeError);
+  });
+
+  it("leaves no wallet connected after a failed reconnect", async () => {
+    const port = fakePort();
+    const open = vi
+      .fn<() => Promise<WalletPort>>()
+      .mockResolvedValueOnce(port)
+      .mockRejectedValueOnce(new Error("the wallet went away"));
+    const signer = signerOver(open, mine);
+    await signer.connect();
+
+    expect(await codeOf(signer.connect())).toBe("refused");
+    expect(await codeOf(signer.sign("84"))).toBe("not_connected");
+    expect(port.signTx).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["onNetwork", "sign"],
+    ["heldAddresses", "sign"],
+    ["changeAddress", "signIn"],
+  ] as const)(
+    "maps a failing %s during %s to refused, before any signature",
+    async (call, operation) => {
+      const port = fakePort();
+      const signer = signerOver(async () => port, mine);
+      await signer.connect();
+      vi.mocked(port[call]).mockRejectedValue(new Error("wallet locked"));
+
+      const result =
+        operation === "sign" ? signer.sign("84") : signer.signIn("n");
+
+      expect(await codeOf(result)).toBe("refused");
+      expect(port.signTx).not.toHaveBeenCalled();
+      expect(port.signData).not.toHaveBeenCalled();
+    },
+  );
 });
 
 function expectRefused(call: () => unknown): void {

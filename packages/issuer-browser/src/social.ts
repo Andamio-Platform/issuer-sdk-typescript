@@ -66,8 +66,8 @@ function classifyUtxosError(
   error: unknown,
   operation: Operation,
 ): SignerErrorCode {
-  // Matched by name, not instanceof: @utxos/sdk can be loaded twice (its own
-  // copy of Mesh), and each copy has its own ApiError class.
+  // UTXOS rejects with its ApiError ({ code, info } in `json`). Matched by name
+  // and shape, not instanceof, so the check holds across copies of @utxos/sdk.
   if (isApiError(error)) {
     return error.json.code === DECLINED_CODE[operation]
       ? "declined"

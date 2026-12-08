@@ -1,12 +1,27 @@
 import { HexBlob, Serialization, TxCBOR } from "@meshsdk/core-cst";
 
-/** The networks the Issuer API serves; the same names as its `/config` `network_id`. */
+/**
+ * The networks the Issuer API serves; the same names as its `/config` `network_id`.
+ * A wallet reports only mainnet or "a test network" (CIP-30 `getNetworkId` is 0
+ * on every testnet, and testnet addresses share one prefix), so a wallet on
+ * preview passes the preprod check; the transaction then fails at submit.
+ */
 export type Network = "mainnet" | "preprod";
 
-/** Why a signer call failed. `refused` is the catch-all for any other wallet failure. */
+const NETWORKS: readonly string[] = ["mainnet", "preprod"] satisfies Network[];
+
+/**
+ * Why a signer call failed. `refused` is the catch-all for any other wallet
+ * failure. More codes may be added: handle unknown codes, for example as `refused`.
+ *
+ * - `declined`: the user closed or declined the wallet's prompt. Retryable.
+ * - `popup_blocked`: the browser blocked the social signer's window. Retry from a click.
+ * - `busy`: another call on this signer is still open; that call is unaffected.
+ */
 export type SignerErrorCode =
   | "declined"
   | "popup_blocked"
+  | "busy"
   | "wrong_network"
   | "wrong_address"
   | "not_connected"
@@ -94,7 +109,26 @@ export function createSigner(
   options: SignerOptions,
   adapter: WalletAdapter,
 ): Signer {
+  if (!NETWORKS.includes(options.network)) {
+    throw new TypeError(
+      `network must be one of ${NETWORKS.join(", ")}, got ${JSON.stringify(options.network)}`,
+    );
+  }
   let port: WalletPort | undefined;
+  // One call at a time: wallet windows answer whichever call is listening, so
+  // overlapping calls could take each other's result.
+  let inFlight = false;
+  const exclusive =
+    <A extends unknown[], T>(run: (...args: A) => Promise<T>) =>
+    async (...args: A): Promise<T> => {
+      if (inFlight) throw new SignerError("busy");
+      inFlight = true;
+      try {
+        return await run(...args);
+      } finally {
+        inFlight = false;
+      }
+    };
 
   const failure = (error: unknown, operation: Operation): SignerError =>
     new SignerError(adapter.classify(error, operation), { cause: error });
@@ -105,7 +139,7 @@ export function createSigner(
   };
 
   return {
-    async connect() {
+    connect: exclusive(async () => {
       // A failed reconnect must not leave an earlier wallet in place for sign().
       port = undefined;
       let opened: WalletPort;
@@ -117,9 +151,9 @@ export function createSigner(
       const address = await query(() => opened.changeAddress());
       port = opened;
       return { address };
-    },
+    }),
 
-    async signIn(nonce) {
+    signIn: exclusive(async (nonce: string) => {
       const wallet = connected();
       const address = await query(() => wallet.changeAddress());
       let data: { signature: string; key: string };
@@ -129,19 +163,19 @@ export function createSigner(
         throw failure(error, "signIn");
       }
       return { address, signature: data.signature, key: data.key };
-    },
+    }),
 
-    async sign(unsignedTx) {
-      const wallet = connected();
-      if (!(await query(() => wallet.onNetwork(options.network)))) {
-        throw new SignerError("wrong_network");
-      }
-      if (options.address === undefined) {
+    sign: exclusive(async (unsignedTx: string) => {
+      const address = options.address;
+      if (address === undefined) {
         throw new TypeError(
           "sign() needs the session's `address`: pass it to the signer factory",
         );
       }
-      const address = options.address;
+      const wallet = connected();
+      if (!(await query(() => wallet.onNetwork(options.network)))) {
+        throw new SignerError("wrong_network");
+      }
       if (!(await query(() => wallet.heldAddresses())).includes(address)) {
         throw new SignerError("wrong_address");
       }
@@ -152,7 +186,7 @@ export function createSigner(
         throw failure(error, "sign");
       }
       return addVkeyWitnesses(unsignedTx, witnessSet);
-    },
+    }),
   };
 }
 

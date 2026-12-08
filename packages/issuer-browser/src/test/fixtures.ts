@@ -52,6 +52,68 @@ export function unsignedTx(payTo: string): string {
   }).toCbor();
 }
 
+/**
+ * An unsigned transaction that already carries a vkey witness, a redeemer,
+ * metadata and a pool registration whose relay has an IPv4 and an IPv6
+ * address: the parts a witness merge must leave as they were.
+ */
+export function populatedTx(existingWitness: [string, string]): string {
+  const rewardAccount = Cardano.RewardAddress.fromCredentials(0, {
+    type: Cardano.CredentialType.KeyHash,
+    hash: "bb".repeat(28) as Cardano.Credential["hash"],
+  })
+    .toAddress()
+    .toBech32() as Cardano.RewardAccount;
+  return Serialization.Transaction.fromCore({
+    id: Cardano.TransactionId("ef".repeat(32)),
+    body: {
+      inputs: [{ txId: Cardano.TransactionId("cd".repeat(32)), index: 0 }],
+      outputs: [],
+      fee: 170_000n,
+      certificates: [
+        {
+          __typename: Cardano.CertificateType.PoolRegistration,
+          poolParameters: {
+            id: Cardano.PoolId.fromKeyHash(
+              "aa".repeat(28) as Parameters<
+                typeof Cardano.PoolId.fromKeyHash
+              >[0],
+            ),
+            rewardAccount,
+            pledge: 1n,
+            cost: 340_000_000n,
+            margin: { numerator: 1, denominator: 100 },
+            owners: [rewardAccount],
+            relays: [POOL_RELAY],
+            vrf: "ee".repeat(32) as Cardano.VrfVkHex,
+          },
+        },
+      ],
+    },
+    witness: {
+      signatures: new Map([existingWitness as [never, never]]),
+      redeemers: [
+        {
+          purpose: Cardano.RedeemerPurpose.spend,
+          index: 0,
+          data: 42n,
+          executionUnits: { memory: 1, steps: 2 },
+        },
+      ],
+    },
+    auxiliaryData: { blob: new Map([[674n, "hello"]]) },
+    isValid: true,
+  }).toCbor();
+}
+
+/** The relay in `populatedTx`, as cardano-sdk decodes it. */
+export const POOL_RELAY = {
+  __typename: "RelayByAddress",
+  ipv4: "10.0.0.1",
+  ipv6: "2001:0db8:0000:0000:0000:0000:0000:0002",
+  port: 3001,
+} as const;
+
 /** The body bytes of a transaction, exactly as serialized inside it. */
 export function bodyHexOf(tx: string): string {
   return Serialization.Transaction.fromCbor(TxCBOR(tx)).body().toCbor();

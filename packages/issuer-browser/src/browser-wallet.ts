@@ -1,3 +1,4 @@
+import { Cardano, HexBlob } from "@meshsdk/core-cst";
 import { MeshCardanoBrowserWallet } from "@meshsdk/wallet";
 
 import {
@@ -10,7 +11,13 @@ import {
 } from "./signer.js";
 
 export interface BrowserWalletSignerOptions extends SignerOptions {
-  /** The CIP-30 wallet's id on `window.cardano`, such as `"eternl"` or `"lace"`. */
+  /**
+   * The CIP-30 wallet's id on `window.cardano`, such as `"eternl"` or `"lace"`.
+   * Take it from the installed wallets (the `id` of an entry from
+   * `MeshCardanoBrowserWallet.getInstalledWallets()` in `@meshsdk/wallet`, or a
+   * key of `window.cardano`): a wallet that is not installed makes `connect()`
+   * fail with `refused`.
+   */
   walletId: string;
 }
 
@@ -28,7 +35,7 @@ export function createBrowserWalletSigner(
       return {
         changeAddress: () => wallet.getChangeAddressBech32(),
         heldAddresses: async () => [
-          ...(await wallet.getUsedAddressesBech32()),
+          ...bech32Addresses(await wallet.getUsedAddresses()),
           await wallet.getChangeAddressBech32(),
         ],
         onNetwork: async (network: Network) =>
@@ -45,6 +52,21 @@ export function createBrowserWalletSigner(
     },
     classify: (error, operation): SignerErrorCode =>
       cip30Code(error) === DECLINED_CODE[operation] ? "declined" : "refused",
+  });
+}
+
+/**
+ * The wallet's raw addresses as bech32. One that has no bech32 form, such as a
+ * Byron address, is skipped: the session address is always bech32, so it can
+ * never match one.
+ */
+function bech32Addresses(hexes: string[]): string[] {
+  return hexes.flatMap((hex) => {
+    try {
+      return [Cardano.Address.fromBytes(HexBlob(hex)).toBech32()];
+    } catch {
+      return [];
+    }
   });
 }
 
