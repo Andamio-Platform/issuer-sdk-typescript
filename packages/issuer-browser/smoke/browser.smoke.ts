@@ -35,27 +35,10 @@ import {
 // copy must sit inside the package directory, or Vite refuses to load it.
 const dist = process.env.ANDAMIO_SMOKE_DIST ?? resolve("dist", "index.js");
 
-type Network = "mainnet" | "preprod";
-interface Signer {
-  connect(): Promise<{ address: string }>;
-  signIn(
-    nonce: string,
-  ): Promise<{ address: string; signature: string; key: string }>;
-  sign(unsignedTx: string): Promise<string>;
-}
-interface Bundle {
-  SignerError: new (...args: never[]) => Error & { code: string };
-  createSocialSigner(options: {
-    network: Network;
-    projectId: string;
-    address?: string;
-  }): Signer;
-  createBrowserWalletSigner(options: {
-    network: Network;
-    walletId: string;
-    address?: string;
-  }): Signer;
-}
+// The bundle's exports, typed from the source it is built from.
+type Bundle = typeof import("../src/index.js");
+type Network = import("../src/index.js").Network;
+type Signer = import("../src/index.js").Signer;
 
 let bundle: Bundle;
 

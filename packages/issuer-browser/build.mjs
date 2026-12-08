@@ -5,8 +5,9 @@
 // Dependencies are rewritten at build time, and only here. Each rewrite keeps
 // the paths this package uses and makes any other use throw, naming the
 // missing piece, so the build cannot ship a silent gap:
-//   - Spark SDKs (@buildonspark/*): UTXOS imports them at load, but no path this
-//     package uses runs their code. Every export throws when called.
+//   - Spark SDKs (@buildonspark/*) and @utxos/api-contracts: UTXOS imports
+//     them at load, but no path this package uses runs their code. Every
+//     export throws when called.
 //   - libsodium-wrappers-sumo: only @cardano-sdk/crypto's key operations use it,
 //     and none runs on the signing paths. A Proxy stands in (build/stubs/);
 //     `ready` resolves.
@@ -22,8 +23,19 @@
 //     `sideEffects: false`, so esbuild drops the ones this bundle never uses.
 //     UTXOS's root module still runs its setup, which the smoke test covers.
 //
+// The build also writes dist/index.js.map and dist/THIRD_PARTY_NOTICES.md (name,
+// version, licence and licence text of every bundled package), and fails when
+// a @meshsdk package would be bundled twice or the @meshsdk/bitcoin stand-in no
+// longer matches the version UTXOS depends on.
+//
 // Usage: node build.mjs [metafile-path]
-import { rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import process from "node:process";
 import { dirname, join, resolve } from "node:path";
 
@@ -31,7 +43,12 @@ import { fileURLToPath } from "node:url";
 
 import { build } from "esbuild";
 
+import { bundledPaths } from "../../scripts/ci/audit-check.mjs";
+
 const here = dirname(fileURLToPath(import.meta.url));
+const root = resolve(here, "..", "..");
+// The @meshsdk/bitcoin version build/stubs/meshsdk-bitcoin.js copies from.
+const BITCOIN_STUB_VERSION = "1.9.0-beta.89";
 const shim = (file) => join(here, "build", "shims", file);
 const stub = (file) => join(here, "build", "stubs", file);
 
@@ -41,10 +58,13 @@ const SHIMS = {
   util: shim("util.js"),
 };
 
-// The Spark SDKs that UTXOS imports at load. Module evaluation does not touch
-// them, and each export throws when called or constructed. esbuild fails the
-// build if UTXOS imports a name missing from this list.
-const SPARK_STUBS = {
+// Modules UTXOS imports at load whose code no path this package uses runs.
+// Module evaluation does not touch them, and each export throws when called or
+// constructed. esbuild fails the build if UTXOS imports a name missing here.
+//   - Spark SDKs.
+//   - @utxos/api-contracts: UTXOS re-exports two zod validators from it and
+//     never calls them; the stub keeps zod out of the bundle.
+const THROWING_STUBS = {
   "@buildonspark/spark-sdk": [
     "SparkWallet",
     "ConnectionManager",
@@ -67,6 +87,10 @@ const SPARK_STUBS = {
     "getNetworkFromBech32mTokenIdentifier",
   ],
   "@buildonspark/issuer-sdk": ["IssuerSparkWallet"],
+  "@utxos/api-contracts": [
+    "validateMultiChainWalletInfo",
+    "isValidMultiChainWalletInfo",
+  ],
 };
 
 // Packages whose imports have no side effects the bundle relies on, except
@@ -85,16 +109,18 @@ const stubModule = (names) =>
 const dependencyRewrites = {
   name: "dependency-rewrites",
   setup(b) {
-    // Registered first: it must win over the side-effect marking below.
     b.onResolve(
-      { filter: /^@buildonspark\/(spark-sdk|issuer-sdk)$/ },
+      {
+        filter:
+          /^(@buildonspark\/(spark-sdk|issuer-sdk)|@utxos\/api-contracts)$/,
+      },
       (args) => ({
         path: args.path,
-        namespace: "spark-stub",
+        namespace: "throwing-stub",
       }),
     );
-    b.onLoad({ filter: /.*/, namespace: "spark-stub" }, (args) => ({
-      contents: stubModule(SPARK_STUBS[args.path]),
+    b.onLoad({ filter: /.*/, namespace: "throwing-stub" }, (args) => ({
+      contents: stubModule(THROWING_STUBS[args.path]),
       loader: "js",
     }));
     // Every copy of libsodium (dependencies pin different versions) and
@@ -133,8 +159,12 @@ const result = await build({
   platform: "browser",
   target: "es2023",
   minify: true,
+  sourcemap: true,
+  // The licences go in dist/THIRD_PARTY_NOTICES.md instead.
   legalComments: "none",
-  metafile: metafilePath !== undefined,
+  // Metafile paths are relative to the repo root, as npm audit's install paths are.
+  absWorkingDir: root,
+  metafile: true,
   logLevel: "warning",
   // Free `process` references in the bundled code resolve to the browser stand-in.
   inject: [shim("process.js"), shim("buffer.js")],
@@ -147,3 +177,97 @@ const result = await build({
 
 if (metafilePath !== undefined)
   writeFileSync(metafilePath, JSON.stringify(result.metafile));
+
+const bundled = bundledPackages(result.metafile);
+checkMeshCopies(bundled);
+writeFileSync(
+  resolve(here, "dist", "THIRD_PARTY_NOTICES.md"),
+  notices(bundled),
+);
+
+/** Every bundled package's install directories (relative to the repo root), by name. */
+function bundledPackages(metafile) {
+  const dirs = new Map();
+  for (const dir of bundledPaths(metafile)) {
+    const name = dir.slice(
+      dir.lastIndexOf("node_modules/") + "node_modules/".length,
+    );
+    if (!dirs.has(name)) dirs.set(name, new Set());
+    dirs.get(name).add(dir);
+  }
+  return dirs;
+}
+
+// The signers' Mesh must be the copy UTXOS uses: our @meshsdk pins follow
+// @utxos/sdk's. The bitcoin stand-in must match what UTXOS would load.
+function checkMeshCopies(bundled) {
+  const problems = [];
+  for (const [name, dirs] of bundled) {
+    if (name.startsWith("@meshsdk/") && dirs.size > 1) {
+      problems.push(
+        `${name} is bundled from ${[...dirs].join(", ")}: pin the version @utxos/sdk depends on`,
+      );
+    }
+  }
+  const utxos = readJson(
+    join(root, "node_modules", "@utxos", "sdk", "package.json"),
+  );
+  const bitcoin = utxos.dependencies["@meshsdk/bitcoin"];
+  if (bitcoin !== BITCOIN_STUB_VERSION) {
+    problems.push(
+      `@utxos/sdk depends on @meshsdk/bitcoin ${bitcoin}, the stand-in copies ${BITCOIN_STUB_VERSION}: re-check build/stubs/meshsdk-bitcoin.js`,
+    );
+  }
+  if (problems.length > 0) throw new Error(problems.join("\n"));
+}
+
+function notices(bundled) {
+  const entries = new Map();
+  for (const dirs of bundled.values()) {
+    for (const dir of dirs) {
+      const pkg = readJson(join(root, dir, "package.json"));
+      const id = `${pkg.name}@${pkg.version}`;
+      if (entries.has(id)) continue;
+      const file = readdirSync(join(root, dir)).find((f) =>
+        /^(licen[cs]e|copying)/i.test(f),
+      );
+      entries.set(id, {
+        id,
+        license: pkg.license ?? "not declared",
+        text:
+          file === undefined
+            ? undefined
+            : readFileSync(join(root, dir, file), "utf8").trim(),
+      });
+    }
+  }
+  // build/stubs/meshsdk-bitcoin.js carries code copied from @meshsdk/bitcoin.
+  entries.set(`@meshsdk/bitcoin@${BITCOIN_STUB_VERSION}`, {
+    id: `@meshsdk/bitcoin@${BITCOIN_STUB_VERSION}`,
+    license: "Apache-2.0",
+    text: "Parts of `resolveAddress` are copied into this bundle. Licensed under the Apache License, Version 2.0.",
+  });
+  const sorted = [...entries.values()].sort((a, b) => a.id.localeCompare(b.id));
+  return [
+    "# Third-party notices",
+    "",
+    "dist/index.js bundles the packages below. Each entry gives the package, its",
+    "version, the licence its package.json declares and the licence text it ships.",
+    "",
+    ...sorted.flatMap((e) => [
+      `## ${e.id}`,
+      "",
+      `License: ${e.license}`,
+      "",
+      e.text === undefined
+        ? "The package ships no licence file."
+        : "```\n" + e.text + "\n```",
+      "",
+    ]),
+  ].join("\n");
+}
+
+function readJson(path) {
+  if (!existsSync(path)) throw new Error(`missing ${path}`);
+  return JSON.parse(readFileSync(path, "utf8"));
+}

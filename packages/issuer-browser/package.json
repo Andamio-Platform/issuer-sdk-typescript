@@ -19,9 +19,6 @@
   "sideEffects": [
     "./dist/index.js"
   ],
-  "engines": {
-    "node": ">=24"
-  },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/Andamio-Platform/issuer-sdk-typescript.git",
