@@ -1,3 +1,6 @@
-# A type annotation (`key: Ed25519PrivateKey;`) that generic-api-key reads as a
-# value, in a commit already in history. The line now carries gitleaks:allow.
+# False positives in commits already in history, one fingerprint each.
+# A TypeScript type annotation read by generic-api-key as a value; the line now
+# carries gitleaks:allow.
 d66364afeb645155624a55171f9a2b6a98394110:packages/issuer-server/src/signin.browser-signer.test.ts:generic-api-key:39
+# An earlier version of this file's comment, which quoted that annotation.
+92f04eb19f27c66015d4d2d188dc37aa61c77684:.gitleaksignore:generic-api-key:1
