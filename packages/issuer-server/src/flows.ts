@@ -78,18 +78,18 @@ export interface Flows {
    * `POST /submit`: sends a signed transaction. Never throws for a status the
    * caller can act on: a refused or unknown write comes back as a result. A
    * submit that is `unknown` may still have landed: no answer, an answer that
-   * cannot be used, 409 ALREADY_SUBMITTED, 502 SUBMISSION_ERROR, a 502, 503
-   * or 504 with no error code, or an abort of `signal` after the request was
-   * sent (the API may still send it). A transaction with no signature is
+   * cannot be used, 409 ALREADY_SUBMITTED, any 5xx but a 503 with an error
+   * code, or an abort of `signal` after the request was sent (the API may
+   * still send it). A transaction with no signature is
    * refused as MISSING_SIGNATURE without `rebuild`: sign the same build and
    * send it again. A transaction too large for the network is refused before
    * it is sent, as TRANSACTION_FAILED with `rebuild`: build it again with less
    * content. `check` the pending record before sending the transaction again.
    *
-   * Throws `IssuerApiError` for 400 BAD_REQUEST (an unparseable body, an
-   * empty `tx`, or a `tx` that is not a valid transaction), 401, 403, 500,
-   * 503 SERVICE_UNAVAILABLE (the API key could not be checked, so nothing was
-   * submitted), and any other code the SDK does not know.
+   * Throws `IssuerApiError` only when nothing was sent: 400 BAD_REQUEST (an
+   * unparseable body, an empty `tx`, or a `tx` that is not a valid
+   * transaction), 401, 403, 503 with an error code (the API key could not be
+   * checked), and any other 4xx the SDK does not know.
    */
   submit(
     signedTx: string,
@@ -189,6 +189,16 @@ const isTransient = (error: unknown): boolean =>
   error instanceof IssuerResponseError ||
   (error instanceof IssuerApiError &&
     (error.status >= 500 || error.status === 429));
+
+/**
+ * Whether a submit's answer is a server fault that may have come after the
+ * transaction was sent: any 5xx but a 503 with an error code, which is the
+ * API key check, before anything is sent.
+ */
+const isServerFault = (error: unknown): boolean =>
+  error instanceof IssuerApiError &&
+  error.status >= 500 &&
+  !(error.status === 503 && error.code !== null);
 
 /**
  * Whether a failed write may still have landed: no answer, an answer that
@@ -312,7 +322,7 @@ export function flows(transport: Transport): Flows {
     } catch (error) {
       // An answer that leaves the write's state open: the caller checks the
       // chain before it acts.
-      if (mayHaveLanded(error, options?.signal)) {
+      if (mayHaveLanded(error, options?.signal) || isServerFault(error)) {
         return { status: "unknown", pending };
       }
       for (const [status, code, rebuild] of SUBMIT_REFUSALS) {
