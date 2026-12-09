@@ -84,7 +84,7 @@ describe("createSocialSigner", () => {
       enableResolves(cardano);
       const signer = createSocialSigner({
         network: "preprod",
-        projectId: "proj_1",
+        socialProjectId: "proj_1",
       });
 
       await expect(signer.connect()).resolves.toEqual({ address: mine });
@@ -101,7 +101,7 @@ describe("createSocialSigner", () => {
       );
       const signer = createSocialSigner({
         network: "preprod",
-        projectId: "proj_1",
+        socialProjectId: "proj_1",
       });
 
       const first = signer.connect();
@@ -116,7 +116,7 @@ describe("createSocialSigner", () => {
       enableResolves(utxosWallet(mainnetMine));
       const signer = createSocialSigner({
         network: "mainnet",
-        projectId: "proj_1",
+        socialProjectId: "proj_1",
       });
 
       await signer.connect();
@@ -132,7 +132,7 @@ describe("createSocialSigner", () => {
       );
       const signer = createSocialSigner({
         network: "preprod",
-        projectId: "proj_1",
+        socialProjectId: "proj_1",
       });
 
       expect(await codeOf(signer.connect())).toBe("popup_blocked");
@@ -144,7 +144,7 @@ describe("createSocialSigner", () => {
       );
       const signer = createSocialSigner({
         network: "preprod",
-        projectId: "proj_1",
+        socialProjectId: "proj_1",
       });
 
       expect(await codeOf(signer.connect())).toBe("declined");
@@ -156,7 +156,7 @@ describe("createSocialSigner", () => {
       );
       const signer = createSocialSigner({
         network: "preprod",
-        projectId: "proj_1",
+        socialProjectId: "proj_1",
       });
 
       expect(await codeOf(signer.connect())).toBe("refused");
@@ -173,7 +173,7 @@ describe("createSocialSigner", () => {
       enableResolves(cardano);
       const signer = createSocialSigner({
         network: "preprod",
-        projectId: "proj_1",
+        socialProjectId: "proj_1",
         address: mine,
       });
       await signer.connect();
@@ -194,7 +194,7 @@ describe("createSocialSigner", () => {
     it("throws not_connected before connect", async () => {
       const signer = createSocialSigner({
         network: "preprod",
-        projectId: "proj_1",
+        socialProjectId: "proj_1",
         address: mine,
       });
 
@@ -209,7 +209,7 @@ describe("createSocialSigner", () => {
       enableResolves(cardano);
       const signer = createSocialSigner({
         network: "preprod",
-        projectId: "proj_1",
+        socialProjectId: "proj_1",
         address: mine,
       });
       await signer.connect();
@@ -225,7 +225,7 @@ describe("createSocialSigner", () => {
       enableResolves(cardano);
       const signer = createSocialSigner({
         network: "preprod",
-        projectId: "proj_1",
+        socialProjectId: "proj_1",
         address: mine,
       });
       await signer.connect();
@@ -241,7 +241,7 @@ describe("createSocialSigner", () => {
       enableResolves(cardano);
       const signer = createSocialSigner({
         network: "preprod",
-        projectId: "proj_1",
+        socialProjectId: "proj_1",
         address: mine,
       });
       await signer.connect();
@@ -260,7 +260,7 @@ describe("createSocialSigner", () => {
       enableResolves(cardano);
       const signer = createSocialSigner({
         network: "preprod",
-        projectId: "proj_1",
+        socialProjectId: "proj_1",
         address: mine,
       });
       await signer.connect();
@@ -285,7 +285,7 @@ describe("createSocialSigner", () => {
       enableResolves(cardano);
       const signer = createSocialSigner({
         network: "preprod",
-        projectId: "proj_1",
+        socialProjectId: "proj_1",
         address: mine,
       });
       await signer.connect();
@@ -295,13 +295,60 @@ describe("createSocialSigner", () => {
       expect(cardano.signTx).toHaveBeenCalledWith(tx, true, false);
     });
 
+    it("signs for the address passed to sign() when the factory has none", async () => {
+      const cardano = utxosWallet(mine);
+      const tx = unsignedTx(payTo);
+      cardano.signTx.mockResolvedValue(
+        witnessSetHex([vkeyWitnessFor(tx, key)]),
+      );
+      enableResolves(cardano);
+      const signer = createSocialSigner({
+        network: "preprod",
+        socialProjectId: "proj_1",
+      });
+      await signer.connect();
+
+      const signed = await signer.sign(tx, { address: mine });
+
+      expect(bodyHexOf(signed)).toBe(bodyHexOf(tx));
+    });
+
+    it.each([
+      { name: "both", factory: mine, perCall: other, code: "wrong_address" },
+      { name: "neither", factory: undefined, perCall: undefined, code: null },
+    ])(
+      "with the address passed $name ways, refuses before the wallet signs",
+      async ({ factory, perCall, code }) => {
+        const cardano = utxosWallet(mine);
+        enableResolves(cardano);
+        const signer = createSocialSigner({
+          network: "preprod",
+          socialProjectId: "proj_1",
+          address: factory,
+        });
+        await signer.connect();
+
+        const signing = signer.sign(
+          unsignedTx(payTo),
+          perCall === undefined ? undefined : { address: perCall },
+        );
+
+        if (code === null) {
+          await expect(signing).rejects.toBeInstanceOf(TypeError);
+        } else {
+          expect(await codeOf(signing)).toBe(code);
+        }
+        expect(cardano.signTx).not.toHaveBeenCalled();
+      },
+    );
+
     it("refuses a witness set that adds no vkey witness", async () => {
       const cardano = utxosWallet(mine);
       cardano.signTx.mockResolvedValue(witnessSetHex([]));
       enableResolves(cardano);
       const signer = createSocialSigner({
         network: "preprod",
-        projectId: "proj_1",
+        socialProjectId: "proj_1",
         address: mine,
       });
       await signer.connect();
@@ -317,7 +364,7 @@ describe("createSocialSigner", () => {
       enableResolves(cardano);
       const signer = createSocialSigner({
         network: "preprod",
-        projectId: "proj_1",
+        socialProjectId: "proj_1",
         address: mine,
       });
       await signer.connect();
@@ -333,7 +380,7 @@ describe("createSocialSigner", () => {
       enableResolves(cardano);
       const signer = createSocialSigner({
         network: "preprod",
-        projectId: "proj_1",
+        socialProjectId: "proj_1",
         address: mine,
       });
       await signer.connect();
@@ -349,7 +396,7 @@ describe("createSocialSigner", () => {
       enableResolves(cardano);
       const signer = createSocialSigner({
         network: "preprod",
-        projectId: "proj_1",
+        socialProjectId: "proj_1",
         address: mine,
       });
       await signer.connect();
@@ -362,7 +409,7 @@ describe("createSocialSigner", () => {
       enableResolves(cardano);
       const signer = createSocialSigner({
         network: "preprod",
-        projectId: "proj_1",
+        socialProjectId: "proj_1",
         address: mainnetMine,
       });
       await signer.connect();
@@ -378,7 +425,7 @@ describe("createSocialSigner", () => {
       enableResolves(cardano);
       const signer = createSocialSigner({
         network: "preprod",
-        projectId: "proj_1",
+        socialProjectId: "proj_1",
         address: mine,
       });
       await signer.connect();
@@ -392,7 +439,7 @@ describe("createSocialSigner", () => {
     it("throws not_connected before connect", async () => {
       const signer = createSocialSigner({
         network: "preprod",
-        projectId: "proj_1",
+        socialProjectId: "proj_1",
         address: mine,
       });
 
@@ -405,7 +452,7 @@ describe("createSocialSigner", () => {
       enableResolves(utxosWallet(mine));
       const signer = createSocialSigner({
         network: "preprod",
-        projectId: "proj_1",
+        socialProjectId: "proj_1",
       });
       await signer.connect();
 

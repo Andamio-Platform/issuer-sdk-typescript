@@ -1,0 +1,13 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["es2023", "dom", "dom.iterable"],
+    "types": ["node"],
+    "noEmit": true,
+    "paths": {
+      "@andamio/issuer-server": ["../../packages/issuer-server/src/index.ts"],
+      "@andamio/issuer-browser": ["../../packages/issuer-browser/src/index.ts"]
+    }
+  },
+  "include": ["*.ts"]
+}

@@ -66,7 +66,11 @@ function wire(prefix, make) {
 // Two clicks for social: connect opens the window, each later step opens its own.
 // Social reconnects open the window twice (probe + signer); approve both.
 wire("s", (address) =>
-  createSocialSigner({ network: "preprod", projectId: cfg.projectId, address }),
+  createSocialSigner({
+    network: "preprod",
+    socialProjectId: cfg.socialProjectId,
+    address,
+  }),
 );
 const wallets = Object.keys(window.cardano ?? {}).filter(
   (k) => typeof window.cardano[k]?.enable === "function",

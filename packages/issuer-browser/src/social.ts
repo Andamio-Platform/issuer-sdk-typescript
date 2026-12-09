@@ -17,8 +17,8 @@ type SignTxWithFullFlag = (
 ) => Promise<string>;
 
 export interface SocialSignerOptions extends SignerOptions {
-  /** The UTXOS social-login project id, from the gateway's `/config` for the site's key. */
-  projectId: string;
+  /** The social login's project id: `project_id` from the Issuer API's `config()`. */
+  socialProjectId: string;
 }
 
 /**
@@ -34,7 +34,7 @@ export function createSocialSigner(options: SocialSignerOptions): Signer {
       // mainnet, 0 for preprod. The check in `onNetwork` still reads the address
       // the window reports, so it holds if that ever changes.
       const web3 = await Web3Wallet.enable({
-        projectId: options.projectId,
+        projectId: options.socialProjectId,
         networkId: options.network === "mainnet" ? 1 : 0,
       });
       const cardano = web3.cardano;

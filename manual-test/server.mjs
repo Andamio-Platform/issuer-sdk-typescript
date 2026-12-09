@@ -6,7 +6,7 @@ import { join, extname } from "node:path";
 import { createRequire } from "node:module";
 import { signIn } from "@andamio/issuer-server";
 
-const [, , repo, projectId, logFile] = process.argv;
+const [, , repo, socialProjectId, logFile] = process.argv;
 const req = createRequire(join(repo, "package.json"));
 const { Serialization, Cardano } = req("@meshsdk/core-cst");
 let issued;
@@ -54,7 +54,7 @@ const json = (rs, o) => {
 createServer(async (rq, rs) => {
   const url = new URL(rq.url, "http://localhost");
   try {
-    if (url.pathname === "/api/config") return json(rs, { projectId });
+    if (url.pathname === "/api/config") return json(rs, { socialProjectId });
     if (url.pathname === "/api/challenge") {
       issued = signIn.challenge({ domain: "localhost" });
       log({ step: "challenge", nonce: issued.nonce });

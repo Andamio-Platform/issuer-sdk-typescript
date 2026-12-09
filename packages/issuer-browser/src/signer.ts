@@ -59,15 +59,30 @@ export interface Signer {
   /**
    * Asks the wallet for signatures on a built transaction and returns the same
    * transaction with those witnesses added. The body bytes are not changed.
+   *
+   * The wallet must hold the session's address: `options.address`, else the
+   * factory's `address`. Pass it here when the server verified the sign-in
+   * after this signer was created, so the connected wallet signs without a
+   * second `connect()`.
    */
-  sign(unsignedTx: string): Promise<string>;
+  sign(unsignedTx: string, options?: SignOptions): Promise<string>;
+}
+
+export interface SignOptions {
+  /**
+   * The session's signed-in address (bech32), as the server verified it. Takes
+   * precedence over the factory's `address`.
+   */
+  address?: string | undefined;
 }
 
 export interface SignerOptions {
   network: Network;
   /**
-   * The session's signed-in address (bech32). `sign()` needs it: the wallet must
-   * hold it. It is not taken from `signIn`.
+   * The session's signed-in address (bech32), when it is known as the signer is
+   * created, as after a page reload. `sign()` needs it, here or in its own
+   * options: the wallet must hold it. It is never taken from `signIn`: the
+   * server decides which address is verified.
    */
   address?: string | undefined;
 }
@@ -169,11 +184,11 @@ export function createSigner(
       return { address, signature: data.signature, key: data.key };
     }),
 
-    sign: exclusive(async (unsignedTx: string) => {
-      const address = options.address;
+    sign: exclusive(async (unsignedTx: string, signOptions?: SignOptions) => {
+      const address = signOptions?.address ?? options.address;
       if (address === undefined) {
         throw new TypeError(
-          "sign() needs the session's `address`: pass it to the signer factory",
+          "sign() needs the session's `address`: pass it to sign() or to the signer factory",
         );
       }
       const wallet = connected();

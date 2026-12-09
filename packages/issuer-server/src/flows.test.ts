@@ -91,11 +91,14 @@ describe("submit", () => {
   );
 
   it.each([
-    { name: "500", answer: errorAnswer(500, "INTERNAL_ERROR") },
     { name: "400 BAD_REQUEST", answer: errorAnswer(400, "BAD_REQUEST") },
     {
       name: "503 SERVICE_UNAVAILABLE: the API key could not be checked, nothing was sent",
       answer: errorAnswer(503, "SERVICE_UNAVAILABLE"),
+    },
+    {
+      name: "502 BAD_GATEWAY: the build or sponsoring failed, nothing was sent",
+      answer: errorAnswer(502, "BAD_GATEWAY"),
     },
     { name: "401", answer: errorAnswer(401, "UNAUTHORIZED") },
     { name: "403", answer: errorAnswer(403, "FORBIDDEN") },
@@ -110,13 +113,32 @@ describe("submit", () => {
   });
 
   it.each([
+    { name: "a 500 with no error code", status: 500 },
     { name: "a 504 with no error code", status: 504 },
     { name: "a 502 with no error code", status: 502 },
     { name: "a 503 with no error code", status: 503 },
   ])(
-    "returns unknown for $name from infrastructure in front of the gateway",
+    "returns unknown for $name from infrastructure in front of the API",
     async ({ status }) => {
       const { issuer } = api({ status, body: "<html>" });
+      expect(await issuer.submit("84a5", pending)).toEqual({
+        status: "unknown",
+        pending,
+      });
+    },
+  );
+
+  it.each([
+    {
+      name: "500 INTERNAL_SERVER_ERROR",
+      status: 500,
+      code: "INTERNAL_SERVER_ERROR",
+    },
+    { name: "504 with an error code", status: 504, code: "GATEWAY_TIMEOUT" },
+  ])(
+    "returns unknown for $name: the fault may come after the send",
+    async ({ status, code }) => {
+      const { issuer } = api(errorAnswer(status, code));
       expect(await issuer.submit("84a5", pending)).toEqual({
         status: "unknown",
         pending,

@@ -11,7 +11,7 @@ Needs Node from `.nvmrc`, a UTXOS project whose allowed origins include
 (Eternl, Lace, …) on preprod.
 
 ```sh
-UTXOS_PROJECT_ID=<project id> manual-test/run.sh
+SOCIAL_PROJECT_ID=<project id> manual-test/run.sh
 ```
 
 Open http://localhost:3001 and click through the steps. Each result shows in
