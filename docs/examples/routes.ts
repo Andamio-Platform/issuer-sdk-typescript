@@ -6,10 +6,11 @@
 // `Session` stands for your session store, kept on the server (a database row,
 // a server-side session): the handler changes it, your framework saves it. It
 // holds the sign-in nonce and the pending write, which the browser must never
-// be able to change. Requests of one session must not run in parallel, or two
-// of them can read the same state.
+// be able to change. Each handler must read and save the session as one atomic
+// step (a row lock, a compare-and-set on a version): a store that lets two
+// requests of one session read the same state lets them both send a write.
 
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 
 import {
   IssuerApiError,
@@ -34,6 +35,8 @@ export interface Session {
   newAlias?: string;
   /** The user's write in flight: built, or sent, until it lands or stalls. */
   pending?: Pending;
+  /** Names the build in `pending`: a submit for another build is refused. */
+  buildId?: string;
   /** When `pending` was sent, in ms: it must never be sent again. */
   sentAt?: number;
   /** How the last sent write ended, until the next one is sent. */
@@ -54,13 +57,28 @@ function env(name: string): string {
 
 const issuer = createIssuer({ apiKey: env("ANDAMIO_API_KEY") });
 
+/**
+ * A deadline for one SDK call: the SDK sets none of its own. A submit or an
+ * account create aborted after it was sent comes back `unknown`, and is
+ * tracked like any other.
+ */
+const timeout = () => ({ signal: AbortSignal.timeout(30_000) });
+
+/** Ends the write in flight, built or sent. */
+function endWrite(session: Session): void {
+  delete session.newAlias;
+  delete session.pending;
+  delete session.buildId;
+  delete session.sentAt;
+}
+
 /** The site users sign in to. The wallet shows it in the text it signs. */
 const DOMAIN = "app.example.com";
 
 /** The key's network, read once: it does not change for a key. A failed read is not kept. */
 let network: Promise<SignInNetwork> | undefined;
 function keyNetwork(): Promise<SignInNetwork> {
-  network ??= issuer.config().then(({ data }) => {
+  network ??= issuer.config(timeout()).then(({ data }) => {
     if (!isSignInNetwork(data?.network_id)) {
       throw new Error(`unexpected network: ${data?.network_id}`);
     }
@@ -72,7 +90,7 @@ function keyNetwork(): Promise<SignInNetwork> {
 
 /** GET /api/config: what the browser needs to create its signer. */
 export async function getConfig(): Promise<Reply> {
-  const { data } = await issuer.config();
+  const { data } = await issuer.config(timeout());
   return {
     status: 200,
     body: { network: data?.network_id, socialProjectId: data?.project_id },
@@ -105,12 +123,22 @@ export async function postVerify(
       return { status: 409, body: { error: "write_in_flight" } };
     }
     delete session.alias;
-    delete session.newAlias;
-    delete session.pending;
     delete session.ended;
+    endWrite(session);
   }
+  // Give the session a new ID here, with your framework's regenerate call,
+  // so an ID someone set before the sign-in is not signed in with it.
   session.address = result.address;
   return { status: 200, body: { address: result.address } };
+}
+
+/** GET /api/session: who is signed in, for the page after a reload. */
+export function getSession(session: Session): Reply {
+  if (!session.address) return { status: 401, body: { error: "signed_out" } };
+  return {
+    status: 200,
+    body: { address: session.address, alias: session.alias ?? null },
+  };
 }
 
 /**
@@ -125,10 +153,10 @@ export async function postAccount(
   if (session.pending)
     return { status: 409, body: { error: "write_in_flight" } };
 
-  const result = await issuer.accounts.getOrCreate({
-    address: session.address,
-    alias: input.alias,
-  });
+  const result = await issuer.accounts.getOrCreate(
+    { address: session.address, alias: input.alias },
+    timeout(),
+  );
   switch (result.status) {
     case "exists":
       session.alias = result.alias;
@@ -158,49 +186,71 @@ export async function postEvidence(
     return { status: 409, body: { error: "write_in_flight" } };
   }
 
-  const build = await issuer.build.submitEvidence({
-    alias: session.alias,
-    course_id: input.courseId,
-    credential_hash: input.credentialHash,
-    // Written on chain, public and permanent: send a hash, keep the text in
-    // your own database.
-    evidence_info: createHash("sha256").update(input.evidence).digest("hex"),
-  });
+  const build = await issuer.build.submitEvidence(
+    {
+      alias: session.alias,
+      course_id: input.courseId,
+      credential_hash: input.credentialHash,
+      // Written on chain, public and permanent: send a hash, keep the text in
+      // your own database.
+      evidence_info: createHash("sha256").update(input.evidence).digest("hex"),
+    },
+    timeout(),
+  );
   // Every build works the same way: keep its `pending`, send `unsigned_tx`.
+  // A new build replaces one not yet sent; `buildId` lets the submit refuse a
+  // transaction signed from the old one, in another tab.
   session.pending = build.pending;
-  return { status: 200, body: { unsignedTx: build.unsigned_tx } };
+  session.buildId = randomUUID();
+  // The last write's outcome is no longer the answer to "how did it end".
+  delete session.ended;
+  return {
+    status: 200,
+    body: { unsignedTx: build.unsigned_tx, buildId: session.buildId },
+  };
 }
 
 /** POST /api/submit: the transaction the browser signed with `signer.sign`. */
 export async function postSubmit(
   session: Session,
-  input: { signedTx: string },
+  input: { signedTx: string; buildId: string },
 ): Promise<Reply> {
   if (!session.pending) return { status: 400, body: { error: "no_build" } };
   // A write is sent once, even when its outcome is unknown: a second click,
   // a resent request or another tab ends here.
   if (session.sentAt) return { status: 409, body: { error: "already_sent" } };
+  // Signed from a build that a newer one replaced: build again.
+  if (input.buildId !== session.buildId) {
+    return { status: 409, body: { error: "build_replaced", rebuild: true } };
+  }
 
-  const result = await issuer.submit(input.signedTx, session.pending);
+  // Marked as sent before the send. With a compare-and-set store, save this
+  // mark first: a request that fails to save it sends nothing. Unmarked when
+  // the API says nothing was sent.
+  session.sentAt = Date.now();
+  let result;
+  try {
+    result = await issuer.submit(input.signedTx, session.pending, timeout());
+  } catch (error) {
+    // The submit throws only when nothing was sent.
+    delete session.sentAt;
+    throw error;
+  }
   switch (result.status) {
     case "submitted":
       // Keep the record with its tx_hash: the status route matches on it.
       session.pending = result.pending;
-      session.sentAt = Date.now();
-      delete session.ended;
       return { status: 202, body: { txHash: result.pending.tx_hash } };
     case "unknown":
       // It may have landed. Never send it again: poll the status route.
-      session.pending = result.pending;
-      session.sentAt = Date.now();
-      delete session.ended;
       return { status: 202, body: { txHash: null } };
     case "refused":
       // `rebuild`: the build is used up; build again. Otherwise the build is
       // kept: MISSING_SIGNATURE, sign it again; QUOTA_EXHAUSTED, submit it
       // again after a top-up, until it expires; ACCOUNT_DISABLED, nothing the
       // user can do.
-      if (result.rebuild) delete session.pending;
+      delete session.sentAt;
+      if (result.rebuild) endWrite(session);
       return {
         status: 409,
         body: { error: result.code, rebuild: result.rebuild },
@@ -225,7 +275,14 @@ export async function getStatus(session: Session): Promise<Reply> {
     return { status: 200, body: { status: session.ended ?? "none" } };
   }
 
-  const result = await issuer.check(session.pending);
+  let result;
+  try {
+    result = await issuer.check(session.pending, timeout());
+  } catch (error) {
+    // A check that keeps failing must not hold the write open for good.
+    if (Date.now() - session.sentAt < STALL_MS) throw error;
+    result = { status: "stalled" } as const;
+  }
   if (result.status === "landed") {
     // Only an account create sets newAlias: the account is usable now.
     if (session.newAlias) session.alias = session.newAlias;
@@ -234,9 +291,7 @@ export async function getStatus(session: Session): Promise<Reply> {
   }
   // Landed, or stalled: either way the write is over, and the user may write
   // again. A stalled write is built again from the start.
-  delete session.newAlias;
-  delete session.pending;
-  delete session.sentAt;
+  endWrite(session);
   session.ended = result.status === "landed" ? "landed" : "stalled";
   return {
     status: 200,
@@ -255,13 +310,19 @@ export function errorReply(error: unknown): Reply {
     // account's quota or state (402), a course the account does not hold
     // (403 COURSE_NOT_AUTHORIZED). A 401 or another 403 (the API key) or a 5xx
     // is this server's problem.
+    // Only what the user can act on carries the API's code.
     const passOn =
       [400, 402, 404, 422].includes(error.status) ||
       (error.status === 403 && error.code === "COURSE_NOT_AUTHORIZED");
-    return {
-      status: passOn ? error.status : 502,
-      body: { error: error.code, requestId: error.requestId },
-    };
+    return passOn
+      ? {
+          status: error.status,
+          body: { error: error.code, requestId: error.requestId },
+        }
+      : {
+          status: 502,
+          body: { error: "upstream_error", requestId: error.requestId },
+        };
   }
   if (error instanceof IssuerResponseError) {
     // An answer the SDK could not use: Andamio support needs its request ID.

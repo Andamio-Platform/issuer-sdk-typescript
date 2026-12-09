@@ -4,7 +4,7 @@ Server client for the [Andamio Issuer API](https://github.com/Andamio-Platform/i
 typed reads and transaction builds, plus the flows around them: sign-in
 check, account get-or-create, submit, and checking that a write landed. It
 holds your API key, so it runs on your server only; it throws when loaded in a
-browser. Your users sign with [`@andamio/issuer-browser`](https://www.npmjs.com/package/@andamio/issuer-browser).
+browser. Your users sign with [`@andamio/issuer-browser`](https://github.com/Andamio-Platform/issuer-sdk-typescript/tree/main/packages/issuer-browser).
 
 ```sh
 npm install @andamio/issuer-server

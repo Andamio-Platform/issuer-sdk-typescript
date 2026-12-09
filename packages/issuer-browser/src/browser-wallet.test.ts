@@ -258,6 +258,38 @@ describe("createBrowserWalletSigner", () => {
       expect(bodyHexOf(signed)).toBe(bodyHexOf(tx));
     });
 
+    it.each([
+      { name: "both", factory: mine, perCall: other, code: "wrong_address" },
+      { name: "neither", factory: undefined, perCall: undefined, code: null },
+    ])(
+      "with the address passed $name ways, refuses before the wallet signs",
+      async ({ factory, perCall, code }) => {
+        const api = installCip30Wallet(WALLET, {
+          networkId: 0,
+          used: [mine],
+          change: mine,
+        });
+        const signer = createBrowserWalletSigner({
+          network: "preprod",
+          walletId: WALLET,
+          address: factory,
+        });
+        await signer.connect();
+
+        const signing = signer.sign(
+          unsignedTx(payTo),
+          perCall === undefined ? undefined : { address: perCall },
+        );
+
+        if (code === null) {
+          await expect(signing).rejects.toBeInstanceOf(TypeError);
+        } else {
+          expect(await codeOf(signing)).toBe(code);
+        }
+        expect(api.signTx).not.toHaveBeenCalled();
+      },
+    );
+
     it("accepts an address the wallet holds as a used address", async () => {
       const api = installCip30Wallet(WALLET, {
         networkId: 0,

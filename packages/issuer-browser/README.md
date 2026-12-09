@@ -1,9 +1,9 @@
 # @andamio/issuer-browser
 
-Signers for the [Andamio Issuer API](https://github.com/Andamio-Platform/issuer-sdk-typescript):
-your users sign in and sign transactions in their own browser, with a
+Browser signers for the Andamio Issuer API, part of the
+[Issuer SDK](https://github.com/Andamio-Platform/issuer-sdk-typescript): your users sign in and sign transactions in their own browser, with a
 CIP-30 wallet or a social login. Your server builds and submits the
-transactions with [`@andamio/issuer-server`](https://www.npmjs.com/package/@andamio/issuer-server),
+transactions with [`@andamio/issuer-server`](https://github.com/Andamio-Platform/issuer-sdk-typescript/tree/main/packages/issuer-server),
 which holds the API key.
 
 ```sh
@@ -17,7 +17,7 @@ const signer = createBrowserWalletSigner({
   walletId: "eternl",
   network: "mainnet",
 });
-const { address } = await signer.connect(); // from a click
+await signer.connect(); // from a click
 const proof = await signer.signIn(nonce); // the nonce your server issued
 ```
 
@@ -29,17 +29,17 @@ shows the whole flow, server and browser.
 `createSocialSigner` signs through UTXOS's hosted window; `createBrowserWalletSigner`
 through a CIP-30 wallet, by its id on `window.cardano` (the `id` of an entry from
 `MeshCardanoBrowserWallet.getInstalledWallets()` in `@meshsdk/wallet`, or a key
-of `window.cardano`). Call `connect()`, `signIn()` and `sign()` from
-a click: browsers block wallet windows otherwise. Each window needs its own
-click, so do slow work, such as building the transaction, before the click
-that signs.
+of `window.cardano`). The social signer opens a window on every
+`connect()`, `signIn()` and `sign()`, and browsers block a window that does not
+open from a click, one window per click: call each from its own click, and do
+slow work, such as building the transaction, before the click that signs.
+Calling the browser-wallet signer the same way keeps one flow for both.
 
 `sign()` signs only for the address your server verified at sign-in, the
 session's address. Pass it in one of two ways:
 
-- `sign(unsignedTx, { address })`, when sign-in happened on this signer;
-- the factory's `address` option, when it is known at creation, as after a
-  page reload.
+- `sign(unsignedTx, { address })`;
+- the factory's `address` option, when it is known at creation.
 
 An address passed to `sign()` takes precedence. With neither, `sign()` throws
 a `TypeError`. The signer never takes the address from `signIn()`: only your

@@ -27,7 +27,7 @@ export interface TransportOptions {
    * prefix. Defaults to the Issuer API, `https://mainnet.api.andamio.io`; set
    * it only to reach the API another way, such as through a proxy or a test
    * server.
-   * Plain http is accepted, for a gateway on a private network.
+   * Plain http is accepted, for an API on a private network.
    */
   baseUrl?: string | undefined;
   /** Defaults to the global `fetch`. */

@@ -54,7 +54,7 @@ You need an Andamio Issuer account: the Issuer app at
 [issuer.andamio.io](https://issuer.andamio.io) gives you its API key, in the
 dashboard's settings. Only an account admin can reveal the key, and it is
 shown once: store it before you reveal it. Social login works only on the
-sign-in domain you set there; Andamio enables it for that domain.
+sign-in domain you set there.
 
 The packages are not yet published to npm; these commands work once they are.
 
@@ -86,8 +86,10 @@ const issuer = createIssuer({ apiKey });
 
 ### Reading responses
 
-Every method returns the API's response body unchanged. The payload is under
-`data`:
+A read returns the API's response body unchanged, with the payload under
+`data`. A build returns its body with `pending` added (see
+[a transaction](#a-transaction)); `submit`, `check`, `wait` and
+`accounts.getOrCreate` return results of their own, described below.
 
 ```ts
 const { data } = await issuer.courses.get({ course_id });
@@ -144,11 +146,13 @@ another user's address.
    shows the text it signs, domain included, to the user. Keep the nonce in
    the user's session and send `nonce` to the page.
 2. **Sign** (page, `connectWallet` then `signIn`): `signer.connect()`, then
-   `signer.signIn(nonce)`. Each opens the wallet, so each runs from its own
+   `signer.signIn(nonce)`. Each may open a window, so each runs from its own
    click (see [the signers](#the-signers)).
 3. **Verify** (`postVerify`): remove the nonce from the session first, so each
    nonce is tried once, then `signIn.verify(proof, issued, { network })`. On
-   `ok`, store `result.address` in the session.
+   `ok`, give the session a new ID (your framework's session regeneration), so
+   an ID set before sign-in is not signed in, and store `result.address` in
+   it.
 
 `verify` never throws for a bad proof. It returns `ok: false` with a reason:
 
@@ -170,12 +174,12 @@ An address can hold several Andamio accounts, each named by an alias the user
 picks (1 to 31 ASCII characters).
 `issuer.accounts.getOrCreate({ address, alias })` (`postAccount`) returns:
 
-| Status    | Meaning                                                   | Next                                                                               |
-| --------- | --------------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| `exists`  | The address already has an account. `alias` is its alias. | Use it.                                                                            |
-| `taken`   | Another address holds that alias.                         | Ask for another alias.                                                             |
-| `created` | The create was sent. `pending` describes it.              | Poll the status route; use the account once it has landed.                         |
-| `unknown` | The create may or may not have been sent.                 | Poll the status route, or call `getOrCreate` again: it looks the address up first. |
+| Status    | Meaning                                                   | Next                                                                                          |
+| --------- | --------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| `exists`  | The address already has an account. `alias` is its alias. | Use it.                                                                                       |
+| `taken`   | Another address holds that alias.                         | Ask for another alias.                                                                        |
+| `created` | The create was sent. `pending` describes it.              | Poll the status route; use the account once it has landed.                                    |
+| `unknown` | The create may or may not have been sent.                 | Poll the status route. If it stalls, call `getOrCreate` again: it looks the address up first. |
 
 `getOrCreate` uses an address's first account: when the address lists one, it
 returns it and creates nothing. A build for an account that has not landed yet
@@ -198,6 +202,10 @@ the other builds (`issuer.build.createCourse`, `approveEvidence`,
    your server, in the session or your database, and send `unsigned_tx` to
    the page. `alias` is always the signed-in user's account. Keep one write in
    flight per user: a new build must not replace a write already sent.
+   Checking that no write was sent and marking one as sent must be one atomic
+   step in your session store, or two requests can both send a write. The example also gives each
+   build an ID that the submit sends back, so a transaction signed from a
+   build that another tab replaced is refused.
 2. **Sign** (page, `signAndSubmit`): `signer.sign(unsignedTx, { address })`
    returns the signed transaction, for the address the server verified. Run it
    from a click after the build has returned: a build can take longer than a
@@ -232,25 +240,30 @@ A learner's path through a course:
 
 `submit` does not throw for an outcome you can act on. It returns:
 
-| Result                         | Meaning                                                                              | Next                                                                                    |
-| ------------------------------ | ------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------- |
-| `submitted`                    | Sent. `pending` now carries `tx_hash`.                                               | Keep the new `pending`; poll status.                                                    |
-| `unknown`                      | It may have been sent: no answer, a gateway error, or a second submit of the build.  | Keep `pending`; poll status. **Do not submit again.**                                   |
-| `refused`, `rebuild: true`     | The build cannot be used (`BUILD_EXPIRED`, `BUILD_NOT_FOUND`, `TRANSACTION_FAILED`). | Build again; for a transaction too large, with less content.                            |
-| `refused`, `MISSING_SIGNATURE` | The transaction was not signed.                                                      | Sign the same build and submit again.                                                   |
-| `refused`, `QUOTA_EXHAUSTED`   | The project's allocation for this kind of write is used up.                          | Tell the user. The build stays usable until it expires: submit it again after a top-up. |
-| `refused`, `ACCOUNT_DISABLED`  | The project's account is disabled, or the key has no account.                        | Tell the user; nothing to retry.                                                        |
+| Result                         | Meaning                                                                              | Next                                                                                            |
+| ------------------------------ | ------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------- |
+| `submitted`                    | Sent. `pending` now carries `tx_hash`.                                               | Keep the new `pending`; poll status.                                                            |
+| `unknown`                      | It may have been sent: no answer, a server error, or a second submit of the build.   | Keep `pending`; poll status. **Do not submit again.**                                           |
+| `refused`, `rebuild: true`     | The build cannot be used (`BUILD_EXPIRED`, `BUILD_NOT_FOUND`, `TRANSACTION_FAILED`). | Build again; for a transaction too large, with less content.                                    |
+| `refused`, `MISSING_SIGNATURE` | The transaction was not signed.                                                      | Sign the same build and submit again.                                                           |
+| `refused`, `QUOTA_EXHAUSTED`   | The project's allocation is used up.                                                 | Tell the user. The build stays usable until the API expires it: submit it again after a top-up. |
+| `refused`, `ACCOUNT_DISABLED`  | The project's account is disabled, or the key has no account.                        | Tell the user; nothing to retry.                                                                |
 
 `QUOTA_EXHAUSTED` usually comes at submit, after the user has signed:
-allocation is drawn when a write is submitted, not when it is built. A build
-throws it (`IssuerApiError` 402) only when the project has no allocation at
-all for that kind of write. To tell the user before they sign, read what is
-left with `issuer.quota()` before building.
+allocation is drawn when a write is submitted, not when it is built. Some
+builds throw it first (`IssuerApiError` 402): a course creation when its
+allocation is used up, and the builds on the way to a credential approval
+(teachers, credentials, evidence, approval) when the credential-approval
+allocation is. The API's reference gives the rule per operation; account
+creation draws on an allocation of its own. To tell the user before they
+sign, read what is left with `issuer.quota()` before building.
 
 `submit` throws `IssuerApiError` only when nothing was sent: 400 (not a valid
 transaction), 401 or 403 (the API key), 503 with an error code (the key could
 not be checked), or another 4xx. A server error that may have come after the
-send is `unknown`.
+send is `unknown`. So is one that came before it, which the SDK cannot tell
+apart: the user then waits for the write to stall (10 minutes in the example)
+before building it again.
 
 ### Waiting for a write
 
@@ -264,9 +277,12 @@ A submitted write takes some time to show in the API's reads. Two ways to wait:
 - **`wait(pending, { intervalMs, timeoutMs })`** calls `check` until the write
   lands or the timeout passes (defaults: 5 s, 10 min). Use it in scripts and
   jobs. It returns `landed`, or `stalled` when the write did not show by the
-  deadline. Keep the default timeout: a write that has not shown after it has
-  almost certainly failed. A built transaction carries no deadline, though, so
-  call `check` once more before building it again.
+  deadline. It retries a temporary failure of `check` and throws any other;
+  if the last check before the deadline fails, it throws that error instead
+  of returning `stalled`. Keep the default timeout: a write that has not shown
+  after it has almost certainly failed. A sent transaction has no deadline on
+  chain, though, and can still land late, so call `check` once more before
+  building it again.
 
 A write landed when it shows in the reads: an account in its address's
 accounts, any other write in the signed-in user's activity. A pending record
@@ -314,19 +330,17 @@ the social signer also takes the social login's project id, `project_id` from
 One signer serves the whole session. It signs transactions only for the
 address your server verified at sign-in: pass it as
 `sign(unsignedTx, { address })`. After a page reload the page has a new signer
-that is not connected: create it with the session's address (`address`
-option), call `connect()` from a click, then `sign(unsignedTx)` from the next
-(`reconnect` in the example).
+that is not connected: create it, read the session's address from your server
+(`getSession` in the example), call `connect()` from a click (`reconnect`),
+then `sign(unsignedTx, { address })` from the next.
 
+With social login, `connect()`, `signIn()` and `sign()` each open a window.
 Browsers block a window that does not open soon after a click, and each
-window uses up its click. `connect()`, `signIn()` and `sign()` each open one
-(with social login, every call does), so each runs from its own click, and
-slow work such as a build happens before the click that signs. With social
-login, a user's first write takes three clicks (connect, sign in, sign), each
-later write one, and a page reload one more to connect again.
-
-A social login gives the user the same wallet, and so the same address and
-accounts, on every device, as long as they sign in with the same login method.
+window uses up its click, so each call runs from its own click, and slow work
+such as a build happens before the click that signs. A user's first write
+takes three clicks (connect, sign in, sign), each later write one, and a page
+reload one more to connect again. The example calls the browser-wallet signer
+the same way, so one flow serves both.
 
 A failed call throws a `SignerError`; its codes are in the
 [`@andamio/issuer-browser` README](../packages/issuer-browser/README.md).

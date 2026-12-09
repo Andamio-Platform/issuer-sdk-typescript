@@ -313,6 +313,35 @@ describe("createSocialSigner", () => {
       expect(bodyHexOf(signed)).toBe(bodyHexOf(tx));
     });
 
+    it.each([
+      { name: "both", factory: mine, perCall: other, code: "wrong_address" },
+      { name: "neither", factory: undefined, perCall: undefined, code: null },
+    ])(
+      "with the address passed $name ways, refuses before the wallet signs",
+      async ({ factory, perCall, code }) => {
+        const cardano = utxosWallet(mine);
+        enableResolves(cardano);
+        const signer = createSocialSigner({
+          network: "preprod",
+          socialProjectId: "proj_1",
+          address: factory,
+        });
+        await signer.connect();
+
+        const signing = signer.sign(
+          unsignedTx(payTo),
+          perCall === undefined ? undefined : { address: perCall },
+        );
+
+        if (code === null) {
+          await expect(signing).rejects.toBeInstanceOf(TypeError);
+        } else {
+          expect(await codeOf(signing)).toBe(code);
+        }
+        expect(cardano.signTx).not.toHaveBeenCalled();
+      },
+    );
+
     it("refuses a witness set that adds no vkey witness", async () => {
       const cardano = utxosWallet(mine);
       cardano.signTx.mockResolvedValue(witnessSetHex([]));
