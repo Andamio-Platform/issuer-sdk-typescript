@@ -138,8 +138,8 @@ export interface Flows {
      * if it landed. `taken` is answered only after one more lookup, which
      * finds the alias if the create landed first. `alias` in `exists` is the
      * requested alias when listed, else the first account the address lists.
-     * A create that may have landed is `unknown`; a 503 SERVICE_UNAVAILABLE
-     * still throws.
+     * A create that may have landed is `unknown`, by the same rule as
+     * `submit`: a 503 with an error code still throws.
      */
     getOrCreate(
       input: { address: string; alias: string },
@@ -191,38 +191,27 @@ const isTransient = (error: unknown): boolean =>
     (error.status >= 500 || error.status === 429));
 
 /**
- * Whether a submit's answer is a server fault that may have come after the
- * transaction was sent: any 5xx but a 503 with an error code, which is the
- * API key check, before anything is sent.
- */
-const isServerFault = (error: unknown): boolean =>
-  error instanceof IssuerApiError &&
-  error.status >= 500 &&
-  !(error.status === 503 && error.code !== null);
-
-/**
  * Whether a failed write may still have landed: no answer, an answer that
- * cannot be used, 409 ALREADY_SUBMITTED, 502 SUBMISSION_ERROR, a 502, 503 or
- * 504 with no error code (the gateway's own errors always carry one, so the
- * answer came from infrastructure in front of it, or its body could not be
- * read), or an abort of the caller's `signal` after the request was sent (the
- * API may still send it). A signal already aborted before
- * the request is thrown by the caller instead, and nothing is sent.
+ * cannot be used, 409 ALREADY_SUBMITTED, 502 SUBMISSION_ERROR, any other 5xx
+ * but a 503 with an error code (that one is the API key check, before anything
+ * is sent; a 5xx with no code came from infrastructure in front of the API, or
+ * its body could not be read), or an abort of the caller's `signal` after the
+ * request was sent (the API may still send it). A signal already aborted
+ * before the request is thrown by the caller instead, and nothing is sent.
  */
 function mayHaveLanded(error: unknown, signal?: AbortSignal): boolean {
   if (signal?.aborted) return true;
   if (
     error instanceof IssuerConnectionError ||
     error instanceof IssuerResponseError ||
-    isApiError(error, 409, "ALREADY_SUBMITTED") ||
-    isApiError(error, 502, "SUBMISSION_ERROR")
+    isApiError(error, 409, "ALREADY_SUBMITTED")
   ) {
     return true;
   }
   return (
     error instanceof IssuerApiError &&
-    error.code === null &&
-    (error.status === 502 || error.status === 503 || error.status === 504)
+    error.status >= 500 &&
+    !(error.status === 503 && error.code !== null)
   );
 }
 
@@ -322,7 +311,7 @@ export function flows(transport: Transport): Flows {
     } catch (error) {
       // An answer that leaves the write's state open: the caller checks the
       // chain before it acts.
-      if (mayHaveLanded(error, options?.signal) || isServerFault(error)) {
+      if (mayHaveLanded(error, options?.signal)) {
         return { status: "unknown", pending };
       }
       for (const [status, code, rebuild] of SUBMIT_REFUSALS) {

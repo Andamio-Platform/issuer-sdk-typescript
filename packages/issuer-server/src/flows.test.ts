@@ -109,11 +109,12 @@ describe("submit", () => {
   });
 
   it.each([
+    { name: "a 500 with no error code", status: 500 },
     { name: "a 504 with no error code", status: 504 },
     { name: "a 502 with no error code", status: 502 },
     { name: "a 503 with no error code", status: 503 },
   ])(
-    "returns unknown for $name from infrastructure in front of the gateway",
+    "returns unknown for $name from infrastructure in front of the API",
     async ({ status }) => {
       const { issuer } = api({ status, body: "<html>" });
       expect(await issuer.submit("84a5", pending)).toEqual({

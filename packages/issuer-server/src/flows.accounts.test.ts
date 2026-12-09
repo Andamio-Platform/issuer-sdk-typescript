@@ -115,6 +115,8 @@ describe("accounts.getOrCreate", () => {
       name: "502 SUBMISSION_ERROR",
       answer: errorAnswer(502, "SUBMISSION_ERROR"),
     },
+    { name: "500 INTERNAL_ERROR", answer: errorAnswer(500, "INTERNAL_ERROR") },
+    { name: "502 BAD_GATEWAY", answer: errorAnswer(502, "BAD_GATEWAY") },
     { name: "a network failure", answer: { body: {}, network: true } },
   ])(
     "returns unknown for $name, with the pending record",
@@ -165,7 +167,7 @@ describe("accounts.getOrCreate", () => {
     expect(calls).toHaveLength(4);
   });
 
-  it.each([502, 503, 504])(
+  it.each([500, 502, 503, 504])(
     "returns unknown for a bare %i from infrastructure",
     async (status) => {
       const { issuer } = api(
@@ -223,11 +225,9 @@ describe("accounts.getOrCreate", () => {
     { code: "BAD_REQUEST", status: 400 },
     { code: "TRANSACTION_FAILED", status: 400 },
     { code: "TRANSACTION_TOO_LARGE", status: 422 },
-    { code: "BAD_GATEWAY", status: 502 },
     { code: "SERVICE_UNAVAILABLE", status: 503 },
     { code: "NOT_FOUND", status: 404 },
     { code: "GONE", status: 410 },
-    { code: "INTERNAL_ERROR", status: 500 },
     { code: "UNAUTHORIZED", status: 401 },
     { code: "FORBIDDEN", status: 403 },
   ])("throws IssuerApiError for $status $code", async ({ code, status }) => {
