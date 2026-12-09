@@ -114,13 +114,13 @@ describe("social signer (UTXOS), built bundle", () => {
     answers.push(enabled);
     const probe = bundle.createSocialSigner({
       network,
-      projectId: "smoke-project",
+      socialProjectId: "smoke-project",
     });
     const { address: connectedAddress } = await probe.connect();
     answers.push(enabled);
     const signer = bundle.createSocialSigner({
       network,
-      projectId: "smoke-project",
+      socialProjectId: "smoke-project",
       address: address?.(connectedAddress) ?? connectedAddress,
     });
     await signer.connect();
@@ -164,7 +164,7 @@ describe("social signer (UTXOS), built bundle", () => {
     answers.push(enabled);
     const signer = bundle.createSocialSigner({
       network: "preprod",
-      projectId: "smoke-project",
+      socialProjectId: "smoke-project",
     });
 
     const { address } = await signer.connect();
@@ -179,7 +179,7 @@ describe("social signer (UTXOS), built bundle", () => {
     answers.push(enabled);
     const signer = bundle.createSocialSigner({
       network: "mainnet",
-      projectId: "smoke-project",
+      socialProjectId: "smoke-project",
     });
 
     const { address } = await signer.connect();
@@ -192,7 +192,7 @@ describe("social signer (UTXOS), built bundle", () => {
     answers.push("block");
     const signer = bundle.createSocialSigner({
       network: "preprod",
-      projectId: "smoke-project",
+      socialProjectId: "smoke-project",
     });
 
     expect(await codeOf(signer.connect())).toBe("popup_blocked");
@@ -277,7 +277,7 @@ describe("social signer (UTXOS), built bundle", () => {
   it("signIn and sign throw not_connected before connect", async () => {
     const signer = bundle.createSocialSigner({
       network: "preprod",
-      projectId: "smoke-project",
+      socialProjectId: "smoke-project",
       address: payTo,
     });
 

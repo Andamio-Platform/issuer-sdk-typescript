@@ -239,6 +239,25 @@ describe("createBrowserWalletSigner", () => {
       expect(api.signTx.mock.calls[0]).toEqual([tx, true]);
     });
 
+    it("signs for the address passed to sign() when the factory has none", async () => {
+      const api = installCip30Wallet(WALLET, {
+        networkId: 0,
+        used: [mine],
+        change: mine,
+      });
+      const tx = unsignedTx(payTo);
+      api.signTx.mockResolvedValue(witnessSetHex([vkeyWitnessFor(tx, key)]));
+      const signer = createBrowserWalletSigner({
+        network: "preprod",
+        walletId: WALLET,
+      });
+      await signer.connect();
+
+      const signed = await signer.sign(tx, { address: mine });
+
+      expect(bodyHexOf(signed)).toBe(bodyHexOf(tx));
+    });
+
     it("accepts an address the wallet holds as a used address", async () => {
       const api = installCip30Wallet(WALLET, {
         networkId: 0,

@@ -4,6 +4,7 @@ export {
   type Signer,
   type SignerErrorCode,
   type SignerOptions,
+  type SignOptions,
   type SignInProof,
 } from "./signer.js";
 export {

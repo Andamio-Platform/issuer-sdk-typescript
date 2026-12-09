@@ -176,6 +176,58 @@ describe("createSigner", () => {
     await expect(signer.sign("84")).rejects.toBeInstanceOf(TypeError);
   });
 
+  describe("the session address", () => {
+    const other = enterpriseAddress("preprod", "bb");
+    const tx = unsignedTx(payTo);
+
+    /** A connected signer whose wallet holds `mine` and signs `tx`. */
+    async function connected(factoryAddress?: string) {
+      const port = fakePort({
+        signTx: vi.fn(async () =>
+          witnessSetHex([vkeyWitnessFor(tx, testKey())]),
+        ),
+      });
+      const signer = signerOver(async () => port, factoryAddress);
+      await signer.connect();
+      return { port, signer };
+    }
+
+    it("signs for the address passed to sign() when the factory has none", async () => {
+      const { signer } = await connected();
+
+      await expect(signer.sign(tx, { address: mine })).resolves.toContain(
+        bodyHexOf(tx),
+      );
+    });
+
+    it("signs for the factory's address when sign() passes none", async () => {
+      const { signer } = await connected(mine);
+
+      await expect(signer.sign(tx)).resolves.toContain(bodyHexOf(tx));
+    });
+
+    it("takes the address passed to sign() over the factory's", async () => {
+      const held = await connected(other);
+      await expect(held.signer.sign(tx, { address: mine })).resolves.toContain(
+        bodyHexOf(tx),
+      );
+
+      const notHeld = await connected(mine);
+      expect(await codeOf(notHeld.signer.sign(tx, { address: other }))).toBe(
+        "wrong_address",
+      );
+      expect(notHeld.port.signTx).not.toHaveBeenCalled();
+    });
+
+    it("throws a TypeError with neither, and never takes signIn's address", async () => {
+      const { port, signer } = await connected();
+      await signer.signIn("n");
+
+      await expect(signer.sign(tx)).rejects.toBeInstanceOf(TypeError);
+      expect(port.signTx).not.toHaveBeenCalled();
+    });
+  });
+
   it("leaves no wallet connected after a failed reconnect", async () => {
     const port = fakePort();
     const open = vi
