@@ -595,4 +595,26 @@ describe("builds", () => {
       expect(error).toMatchObject({ status: 200, requestId: "req-9" });
     },
   );
+
+  it.each([
+    { name: "no unsigned_tx", body: { course_id: "c1" } },
+    {
+      name: "an empty unsigned_tx",
+      body: { unsigned_tx: "", course_id: "c1" },
+    },
+    {
+      name: "an unsigned_tx that is not a string",
+      body: { unsigned_tx: 7, course_id: "c1" },
+    },
+  ])(
+    "throws IssuerResponseError when a build answer has $name",
+    async ({ body }) => {
+      const { issuer } = api({ body, headers: { "X-Request-Id": "req-10" } });
+      const error = await issuer.build
+        .createCourse({ alias: "ana", teachers: [] })
+        .catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(IssuerResponseError);
+      expect(error).toMatchObject({ status: 200, requestId: "req-10" });
+    },
+  );
 });

@@ -78,8 +78,8 @@ function pagedMethod<I, R extends ListBody>(
   });
 }
 
-/** A build's answer: the API's response body plus the record a wait needs. */
-export type Build<R> = R & { pending: Pending };
+/** A build's answer: the API's response body, with its `unsigned_tx`, plus the record a wait needs. */
+export type Build<R> = R & { unsigned_tx: string; pending: Pending };
 
 /**
  * The Issuer API client. Its methods return the API's response bodies
@@ -185,7 +185,12 @@ export interface Issuer extends Flows {
       In<"issuer-v1-evidence-submit">,
       Build<Out<"issuer-v1-evidence-submit">>
     >;
-    /** `POST /courses/{course_id}/credentials/{credential_hash}/evidence/update` */
+    /**
+     * `POST /courses/{course_id}/credentials/{credential_hash}/evidence/update`.
+     * Pass the `credential_hash` of the learner's open submission: the API
+     * updates whichever submission is open, and `check` matches the write by it
+     * when the record has no `tx_hash`.
+     */
     updateEvidence: Method<
       In<"issuer-v1-evidence-update">,
       Build<Out<"issuer-v1-evidence-update">>
@@ -243,13 +248,18 @@ export function createIssuer(options: IssuerOptions): Issuer {
       const unusable = (problem: string): never => {
         throw unusableAnswer(response, op, problem);
       };
+      const raw = (answer as { unsigned_tx?: unknown }).unsigned_tx;
+      const unsignedTx =
+        typeof raw === "string" && raw !== ""
+          ? raw
+          : unusable("it has no unsigned_tx");
       const pending: BuildPending = {
         ...describe(sent, answer, unusable),
         v: 1,
         alias: (sent as { alias: string }).alias,
         since: serverTime(response.headers),
       };
-      return { ...answer, pending };
+      return { ...answer, unsigned_tx: unsignedTx, pending };
     };
 
   const server = flows(transport);
