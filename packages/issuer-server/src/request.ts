@@ -8,6 +8,9 @@ import type { IssuerErrorDetail } from "./generated/contract.js";
 /** The contract's `basePath`. Every operation path is relative to it. */
 export const BASE_PATH = "/issuer/v1";
 
+/** The Issuer API's URL, the default `baseUrl`. */
+export const DEFAULT_BASE_URL = "https://mainnet.api.andamio.io";
+
 /**
  * The part of `fetch` the client uses. Pass one for logging or a test double.
  * A wrapper that retries must not retry POSTs: a repeated `submit` can send a
@@ -20,11 +23,13 @@ export interface TransportOptions {
   /** The integrator's Issuer API key, sent as `X-API-Key` on every call. */
   apiKey: string;
   /**
-   * The gateway's URL without `/issuer/v1`: an origin plus an optional path
-   * prefix, e.g. `https://gateway.example`. Plain http is accepted, for a
-   * gateway on a private network.
+   * The API's URL without `/issuer/v1`: an origin plus an optional path
+   * prefix. Defaults to the Issuer API, `https://mainnet.api.andamio.io`; set
+   * it only to reach the API another way, such as through a proxy or a test
+   * server.
+   * Plain http is accepted, for a gateway on a private network.
    */
-  baseUrl: string;
+  baseUrl?: string | undefined;
   /** Defaults to the global `fetch`. */
   fetch?: FetchLike;
 }
@@ -74,7 +79,7 @@ export function createTransport(options: TransportOptions): Transport {
       "apiKey is required and must be visible ASCII characters",
     );
   }
-  const origin = parseBaseUrl(options.baseUrl);
+  const origin = parseBaseUrl(options.baseUrl ?? DEFAULT_BASE_URL);
   const doFetch: FetchLike =
     options.fetch ?? ((input, init) => globalThis.fetch(input, init));
 

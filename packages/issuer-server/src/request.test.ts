@@ -8,7 +8,12 @@ import {
   IssuerError,
   IssuerResponseError,
 } from "./errors.js";
-import { BASE_PATH, createTransport, type FetchLike } from "./request.js";
+import {
+  BASE_PATH,
+  createTransport,
+  DEFAULT_BASE_URL,
+  type FetchLike,
+} from "./request.js";
 
 const BASE = "https://gateway.example";
 
@@ -177,6 +182,15 @@ describe("createTransport", () => {
     options.apiKey = "bad\nkey";
     await request({ method: "GET", path: "/config" });
     expect(new Headers(calls[0]?.init.headers).get("X-API-Key")).toBe("secret");
+  });
+
+  it("calls the Issuer API when no baseUrl is given", async () => {
+    const { fetch, calls } = stub(() => json(200, {}));
+    await createTransport({ apiKey: "k", fetch })({
+      method: "GET",
+      path: "/x",
+    });
+    expect(calls[0]?.url).toBe(`${DEFAULT_BASE_URL}${BASE_PATH}/x`);
   });
 
   it("uses the global fetch by default", async () => {
