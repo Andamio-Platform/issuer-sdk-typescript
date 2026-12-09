@@ -116,7 +116,6 @@ describe("accounts.getOrCreate", () => {
       answer: errorAnswer(502, "SUBMISSION_ERROR"),
     },
     { name: "500 INTERNAL_ERROR", answer: errorAnswer(500, "INTERNAL_ERROR") },
-    { name: "502 BAD_GATEWAY", answer: errorAnswer(502, "BAD_GATEWAY") },
     { name: "a network failure", answer: { body: {}, network: true } },
   ])(
     "returns unknown for $name, with the pending record",
@@ -226,6 +225,7 @@ describe("accounts.getOrCreate", () => {
     { code: "TRANSACTION_FAILED", status: 400 },
     { code: "TRANSACTION_TOO_LARGE", status: 422 },
     { code: "SERVICE_UNAVAILABLE", status: 503 },
+    { code: "BAD_GATEWAY", status: 502 },
     { code: "NOT_FOUND", status: 404 },
     { code: "GONE", status: 410 },
     { code: "UNAUTHORIZED", status: 401 },

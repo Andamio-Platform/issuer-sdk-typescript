@@ -79,8 +79,8 @@ export interface Flows {
    * caller can act on: a refused or unknown write comes back as a result. A
    * submit that is `unknown` may still have landed: no answer, an answer that
    * cannot be used, 409 ALREADY_SUBMITTED, any 5xx but a 503 with an error
-   * code, or an abort of `signal` after the request was sent (the API may
-   * still send it). A transaction with no signature is
+   * code or a 502 BAD_GATEWAY, or an abort of `signal` after the request was
+   * sent (the API may still send it). A transaction with no signature is
    * refused as MISSING_SIGNATURE without `rebuild`: sign the same build and
    * send it again. A transaction too large for the network is refused before
    * it is sent, as TRANSACTION_FAILED with `rebuild`: build it again with less
@@ -89,7 +89,8 @@ export interface Flows {
    * Throws `IssuerApiError` only when nothing was sent: 400 BAD_REQUEST (an
    * unparseable body, an empty `tx`, or a `tx` that is not a valid
    * transaction), 401, 403, 503 with an error code (the API key could not be
-   * checked), and any other 4xx the SDK does not know.
+   * checked), 502 BAD_GATEWAY (the build or sponsoring failed before the
+   * send), and any other 4xx the SDK does not know.
    */
   submit(
     signedTx: string,
@@ -139,7 +140,8 @@ export interface Flows {
      * finds the alias if the create landed first. `alias` in `exists` is the
      * requested alias when listed, else the first account the address lists.
      * A create that may have landed is `unknown`, by the same rule as
-     * `submit`: a 503 with an error code still throws.
+     * `submit`: a 503 with an error code and a 502 BAD_GATEWAY (the create
+     * failed before anything was submitted) still throw.
      */
     getOrCreate(
       input: { address: string; alias: string },
@@ -193,11 +195,12 @@ const isTransient = (error: unknown): boolean =>
 /**
  * Whether a failed write may still have landed: no answer, an answer that
  * cannot be used, 409 ALREADY_SUBMITTED, 502 SUBMISSION_ERROR, any other 5xx
- * but a 503 with an error code (that one is the API key check, before anything
- * is sent; a 5xx with no code came from infrastructure in front of the API, or
- * its body could not be read), or an abort of the caller's `signal` after the
- * request was sent (the API may still send it). A signal already aborted
- * before the request is thrown by the caller instead, and nothing is sent.
+ * but a 503 with an error code or a 502 BAD_GATEWAY (the API key check and a
+ * failed build or sponsoring, both before anything is sent; a 5xx with no code
+ * came from infrastructure in front of the API, or its body could not be
+ * read), or an abort of the caller's `signal` after the request was sent (the
+ * API may still send it). A signal already aborted before the request is
+ * thrown by the caller instead, and nothing is sent.
  */
 function mayHaveLanded(error: unknown, signal?: AbortSignal): boolean {
   if (signal?.aborted) return true;
@@ -211,7 +214,8 @@ function mayHaveLanded(error: unknown, signal?: AbortSignal): boolean {
   return (
     error instanceof IssuerApiError &&
     error.status >= 500 &&
-    !(error.status === 503 && error.code !== null)
+    !(error.status === 503 && error.code !== null) &&
+    !isApiError(error, 502, "BAD_GATEWAY")
   );
 }
 

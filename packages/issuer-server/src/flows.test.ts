@@ -96,6 +96,10 @@ describe("submit", () => {
       name: "503 SERVICE_UNAVAILABLE: the API key could not be checked, nothing was sent",
       answer: errorAnswer(503, "SERVICE_UNAVAILABLE"),
     },
+    {
+      name: "502 BAD_GATEWAY: the build or sponsoring failed, nothing was sent",
+      answer: errorAnswer(502, "BAD_GATEWAY"),
+    },
     { name: "401", answer: errorAnswer(401, "UNAUTHORIZED") },
     { name: "403", answer: errorAnswer(403, "FORBIDDEN") },
     { name: "410 with another code", answer: errorAnswer(410, "OTHER") },
@@ -130,7 +134,6 @@ describe("submit", () => {
       status: 500,
       code: "INTERNAL_SERVER_ERROR",
     },
-    { name: "502 BAD_GATEWAY", status: 502, code: "BAD_GATEWAY" },
     { name: "504 with an error code", status: 504, code: "GATEWAY_TIMEOUT" },
   ])(
     "returns unknown for $name: the fault may come after the send",

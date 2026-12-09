@@ -189,7 +189,9 @@ checks an alias before you send it.
 Andamio builds, pays for and submits the account's transaction itself: the
 user signs nothing. Each account created draws one unit of your project's
 account allocation; with none left, `getOrCreate` throws `IssuerApiError`
-402 `QUOTA_EXHAUSTED`.
+402 `QUOTA_EXHAUSTED`. When Andamio could not build or sponsor the create, it
+throws 502 `BAD_GATEWAY`: nothing was submitted or charged, so call
+`getOrCreate` again after a minute.
 
 ## A transaction
 
