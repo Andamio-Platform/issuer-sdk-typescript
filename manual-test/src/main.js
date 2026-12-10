@@ -52,9 +52,11 @@ function wire(prefix, make) {
     await report(`${prefix} signIn`, { proof, verdict });
   });
   const sign = async (name) => {
-    const unsigned = await (
-      await fetch(`/api/unsigned?address=${encodeURIComponent(address)}`)
-    ).text();
+    const res = await fetch(
+      `/api/unsigned?address=${encodeURIComponent(address)}`,
+    );
+    const unsigned = await res.text();
+    if (!res.ok) throw new Error(unsigned);
     const signed = await signer.sign(unsigned);
     const check = await post("/api/check-signed", { unsigned, signed });
     await report(`${prefix} ${name}`, check);

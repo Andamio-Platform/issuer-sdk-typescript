@@ -8,7 +8,9 @@ packages, as an integrator would install them, built with Vite.
 
 Needs Node from `.nvmrc`, a UTXOS project whose allowed origins include
 `http://localhost:3001`, and for the wallet steps a CIP-30 wallet extension
-(Eternl, Lace, …) on preprod.
+(Eternl, Lace, …) on preprod. The sign steps need each connected address to
+hold at least 1.2 test ADA on preprod: fund it from the
+[testnet faucet](https://docs.cardano.org/cardano-testnets/tools/faucet).
 
 ```sh
 SOCIAL_PROJECT_ID=<project id> manual-test/run.sh
@@ -31,7 +33,8 @@ transaction and checks the signed one.
 | W4  | Wallet: Sign tx, then decline                                                      | `signerError: declined`                   |
 | W5  | Wallet switched to mainnet: Sign tx                                                | `signerError: wrong_network`              |
 
-The transaction pays 2 ADA back to the connected address from a made-up input
-and is never submitted. A wallet may refuse to sign it because the input does
-not exist: that shows as `refused` (browser wallet) or `declined` (UTXOS
-reports every refusal in its window as a decline).
+The transaction spends the connected address's largest preprod UTxO back to
+the same address, tokens included, with a fixed 0.2 ADA fee. The server looks
+the UTxO up on Koios's public preprod API. The transaction is never submitted.
+An address with no UTxO, or none large enough, fails the sign step with a
+message saying so.

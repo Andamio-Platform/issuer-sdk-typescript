@@ -22,23 +22,56 @@ const log = (o) =>
     JSON.stringify({ t: new Date().toISOString(), ...o }) + "\n",
   );
 
-function unsignedFor(address) {
-  // Pays 2 ADA back to the connected address from a made-up input. It is never submitted.
-  return Serialization.Transaction.fromCore({
+const FEE = 200000n;
+const MIN_CHANGE = 1000000n;
+
+// Spends the address's largest preprod UTxO back to the same address, with its
+// tokens. Koios's public preprod API needs no key. The transaction is never
+// submitted, so the fixed fee only has to make it look real to the wallet.
+async function unsignedFor(address) {
+  const res = await fetch("https://preprod.koios.rest/api/v1/address_utxos", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ _addresses: [address], _extended: true }),
+  });
+  if (!res.ok) throw new Error(`Koios address_utxos: HTTP ${res.status}`);
+  const utxos = await res.json();
+  if (utxos.length === 0)
+    return {
+      error: `${address} has no UTxO on preprod. Fund it from the testnet faucet and try again.`,
+    };
+  const utxo = utxos.reduce((a, b) =>
+    BigInt(b.value) > BigInt(a.value) ? b : a,
+  );
+  const coins = BigInt(utxo.value) - FEE;
+  if (coins < MIN_CHANGE)
+    return {
+      error: `The largest UTxO at ${address} holds ${utxo.value} lovelace; it needs at least ${FEE + MIN_CHANGE}. Fund the address from the testnet faucet.`,
+    };
+  const assets = new Map(
+    (utxo.asset_list ?? []).map((a) => [
+      Cardano.AssetId(a.policy_id + a.asset_name),
+      BigInt(a.quantity),
+    ]),
+  );
+  const cbor = Serialization.Transaction.fromCore({
     id: Cardano.TransactionId("ef".repeat(32)),
     body: {
-      inputs: [{ txId: Cardano.TransactionId("cd".repeat(32)), index: 0 }],
+      inputs: [
+        { txId: Cardano.TransactionId(utxo.tx_hash), index: utxo.tx_index },
+      ],
       outputs: [
         {
           address: Cardano.PaymentAddress(address),
-          value: { coins: 2000000n },
+          value: assets.size ? { coins, assets } : { coins },
         },
       ],
-      fee: 170000n,
+      fee: FEE,
     },
     witness: { signatures: new Map() },
     isValid: true,
   }).toCbor();
+  return { cbor };
 }
 
 const body = async (rq) => {
@@ -71,7 +104,12 @@ createServer(async (rq, rs) => {
       return json(rs, verdict);
     }
     if (url.pathname === "/api/unsigned") {
-      rs.end(unsignedFor(url.searchParams.get("address")));
+      const { cbor, error } = await unsignedFor(
+        url.searchParams.get("address"),
+      );
+      log({ step: "unsigned", ...(error ? { error } : {}) });
+      rs.writeHead(error ? 409 : 200, { "content-type": "text/plain" });
+      rs.end(cbor ?? error);
       return;
     }
     if (url.pathname === "/api/check-signed") {
