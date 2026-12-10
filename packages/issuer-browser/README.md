@@ -26,8 +26,9 @@ shows the whole flow, server and browser.
 
 ## Entry points
 
-`@andamio/issuer-browser` exports both signers. An app that uses one of them
-can import from a subpath instead:
+`@andamio/issuer-browser` exports both signers. Importing from it includes the
+UTXOS SDK, even in an app that uses only the browser-wallet signer. An app
+that uses one signer can import from a subpath instead:
 
 ```ts
 import { createSocialSigner } from "@andamio/issuer-browser/social";

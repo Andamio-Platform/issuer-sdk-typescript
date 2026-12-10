@@ -101,6 +101,21 @@ console.log("@andamio/issuer-browser", names.join(", "));
   process.stdout.write(
     run("node", ["--disable-warning=ExperimentalWarning", "import.mjs"], app),
   );
+  // import.mjs loads the root entry first, so every chunk is already evaluated
+  // when the subpaths load. Each subpath also has to load on its own.
+  for (const specifier of browserEntries) {
+    run(
+      "node",
+      [
+        "--disable-warning=ExperimentalWarning",
+        "--input-type=module",
+        "-e",
+        `await import(${JSON.stringify(specifier)});`,
+      ],
+      app,
+    );
+    console.log(specifier, "loads on its own");
+  }
 
   // A browser integrator bundles the installed package with no setup: no
   // aliases, overrides, polyfill plugins or externals. The bundler is the
