@@ -8,8 +8,7 @@ packages, as an integrator would install them, built with Vite.
 
 Needs Node from `.nvmrc`, a UTXOS project whose allowed origins include
 `http://localhost:3001`, and for the wallet steps a CIP-30 wallet extension
-(Eternl, Lace, …) on preprod. The sign steps need each connected address to
-hold at least 1.2 test ADA on preprod: fund it from the
+(Eternl, Lace, …) on preprod. The sign steps need each connected address to hold one UTxO of at least 1.2 test ADA on preprod: fund it from the
 [testnet faucet](https://docs.cardano.org/cardano-testnets/tools/faucet).
 
 ```sh
