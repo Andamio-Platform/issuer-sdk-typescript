@@ -10,7 +10,13 @@
 // Usage: node scripts/ci/pack-check.mjs
 import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -55,6 +61,9 @@ try {
   );
 
   const names = PACKAGES.map((name) => `@andamio/${name}`);
+  const browserEntries = ["social", "browser-wallet"].map(
+    (entry) => `@andamio/issuer-browser/${entry}`,
+  );
   // Both packages load in plain Node: issuer-browser's bundle replaces libsodium
   // with a stand-in, so libsodium's Node-only loader is not in it.
   // An unhandled rejection during import makes this run exit non-zero.
@@ -66,6 +75,22 @@ const names = Object.keys(browser).sort();
 const expected = ["SignerError", "createBrowserWalletSigner", "createSocialSigner"];
 if (JSON.stringify(names) !== JSON.stringify(expected)) {
   throw new Error(\`@andamio/issuer-browser: exports \${names.join(", ")}\`);
+}
+const entries = {
+  "@andamio/issuer-browser/social": ["SignerError", "createSocialSigner"],
+  "@andamio/issuer-browser/browser-wallet": ["SignerError", "createBrowserWalletSigner"],
+};
+for (const [specifier, want] of Object.entries(entries)) {
+  const entry = await import(specifier);
+  const got = Object.keys(entry).sort();
+  if (JSON.stringify(got) !== JSON.stringify(want)) {
+    throw new Error(\`\${specifier}: exports \${got.join(", ")}\`);
+  }
+  // One class whichever entry an app imports, so instanceof works across them.
+  if (entry.SignerError !== browser.SignerError) {
+    throw new Error(\`\${specifier}: SignerError is not the root entry's class\`);
+  }
+  console.log(specifier, got.join(", "));
 }
 console.log("@andamio/issuer-server", Object.keys(server).length, "exports");
 console.log("@andamio/issuer-browser", names.join(", "));
@@ -104,6 +129,48 @@ console.log("@andamio/issuer-browser", names.join(", "));
     `browser bundle: @andamio/issuer-browser builds with no config (${code.length} bytes minified)`,
   );
 
+  // An app that imports only the browser-wallet signer must not bundle UTXOS.
+  // The installed files are already bundled, so the metafile lists dist files,
+  // not the packages inside them: each dist file's source map names what it
+  // was built from. The social entry is the control: the same check must find
+  // UTXOS there, or it proves nothing.
+  const utxosSources = async (specifier) => {
+    writeFileSync(join(app, "one-signer.js"), `import "${specifier}";\n`);
+    const { metafile } = await build({
+      entryPoints: [join(app, "one-signer.js")],
+      bundle: true,
+      platform: "browser",
+      format: "esm",
+      target: "es2023",
+      write: false,
+      metafile: true,
+      absWorkingDir: app,
+      logLevel: "silent",
+    });
+    const found = [];
+    for (const input of Object.keys(metafile.inputs)) {
+      if (!input.startsWith("node_modules/") || !input.endsWith(".js"))
+        continue;
+      const map = JSON.parse(readFileSync(join(app, `${input}.map`), "utf8"));
+      for (const source of map.sources) {
+        if (source.includes("node_modules/@utxos/")) found.push(source);
+      }
+    }
+    return found;
+  };
+  if ((await utxosSources("@andamio/issuer-browser/social")).length === 0) {
+    throw new Error("the social entry's bundle lists no @utxos source");
+  }
+  const walletUtxos = await utxosSources(
+    "@andamio/issuer-browser/browser-wallet",
+  );
+  if (walletUtxos.length > 0) {
+    throw new Error(
+      `@andamio/issuer-browser/browser-wallet pulls in @utxos: ${walletUtxos[0]}`,
+    );
+  }
+  console.log("browser-wallet entry: no @utxos in its bundle");
+
   // Under the browser condition, a named import of the server package links
   // and then throws the server-only message.
   const server = join(app, "node_modules", "@andamio", "issuer-server");
@@ -126,7 +193,7 @@ console.log("@andamio/issuer-browser", names.join(", "));
 
   writeFileSync(
     join(app, "types.ts"),
-    names
+    [...names, ...browserEntries]
       .map(
         (n, i) =>
           `import * as p${i} from "${n}";\nexport type T${i} = typeof p${i};`,
@@ -149,7 +216,7 @@ console.log("@andamio/issuer-browser", names.join(", "));
   );
   run(join(root, "node_modules", ".bin", "tsc"), ["-p", "tsconfig.json"], app);
   console.log(
-    "ok: both packages install, import and type-check from their tarballs",
+    "ok: both packages install, import and type-check from their tarballs, subpaths included",
   );
 } finally {
   rmSync(work, { recursive: true, force: true });

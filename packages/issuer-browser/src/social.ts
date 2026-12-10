@@ -100,3 +100,16 @@ function networkOfAddress(address: string): Network | undefined {
   if (address.startsWith("addr_test1")) return "preprod";
   return undefined;
 }
+
+// This entry point re-exports the shared names, so an app using one signer
+// imports everything from one path, and `SignerError` is the same class from
+// every entry point.
+export {
+  SignerError,
+  type Network,
+  type Signer,
+  type SignerErrorCode,
+  type SignerOptions,
+  type SignOptions,
+  type SignInProof,
+} from "./signer.js";

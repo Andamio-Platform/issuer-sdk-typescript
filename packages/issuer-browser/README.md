@@ -24,6 +24,23 @@ const proof = await signer.signIn(nonce); // the nonce your server issued
 The [integration guide](https://github.com/Andamio-Platform/issuer-sdk-typescript/blob/main/docs/integrate.md)
 shows the whole flow, server and browser.
 
+## Entry points
+
+`@andamio/issuer-browser` exports both signers. An app that uses one of them
+can import from a subpath instead:
+
+```ts
+import { createSocialSigner } from "@andamio/issuer-browser/social";
+import { createBrowserWalletSigner } from "@andamio/issuer-browser/browser-wallet";
+```
+
+`/browser-wallet` leaves out the social signer and the UTXOS SDK. `/social`
+leaves out the browser-wallet signer, but still includes the Mesh wallet code,
+because the UTXOS SDK depends on it. Each entry point also exports
+`SignerError` and the shared types (`Signer`, `Network`, ...), and
+`SignerError` is the same class from every entry point, so `instanceof` works
+whichever you import it from.
+
 ## Signers
 
 `createSocialSigner` signs through UTXOS's hosted window; `createBrowserWalletSigner`
@@ -63,11 +80,13 @@ passes the `preprod` check; its transaction then fails at submit.
 
 ## What the package contains
 
-`dist/index.js` is one ES module with its dependencies inlined (the UTXOS SDK,
-Mesh's wallet and Cardano serialization, cardano-sdk), so it needs no bundler
-setup, aliases or polyfills. `dist/THIRD_PARTY_NOTICES.md` lists every bundled
-package with its version and licence, and `dist/index.js.map` maps the bundle
-back to their sources.
+The package builds to ES modules with their dependencies inlined (the UTXOS
+SDK, Mesh's wallet and Cardano serialization, cardano-sdk), so it needs no
+bundler setup, aliases or polyfills. Three entry points (`dist/index.js`,
+`dist/social.js` and `dist/browser-wallet.js`) share code in `dist/chunks/`.
+`dist/THIRD_PARTY_NOTICES.md` lists every bundled package with its version and
+licence, and a `.map` file beside each `.js` file maps it back to their
+sources.
 
 Because those packages are inlined, `npm audit` in your project does not list
 them. This repository's CI audits every package in the bundle and fails on a
