@@ -86,6 +86,30 @@ describe("addVkeyWitnesses", () => {
     expect(signed.includes(indefinite)).toBe(true);
   });
 
+  it("keeps Plutus datums and scripts byte-for-byte", () => {
+    // Witness-set datums feed script_data_hash: re-encoding them would make a
+    // script transaction fail at submit.
+    const tx = populatedTx(["11".repeat(32), "22".repeat(64)]);
+    const before = Serialization.Transaction.fromCbor(TxCBOR(tx)).witnessSet();
+    const datums = before.plutusData()?.toCbor();
+    const scripts = before.plutusV2Scripts()?.toCbor();
+    expect(datums).toBeDefined();
+    expect(scripts).toBeDefined();
+
+    const signed = addVkeyWitnesses(
+      tx,
+      witnessSetHex([vkeyWitnessFor(tx, testKey())]),
+    );
+
+    const after = Serialization.Transaction.fromCbor(
+      TxCBOR(signed),
+    ).witnessSet();
+    expect(after.plutusData()?.toCbor()).toBe(datums);
+    expect(after.plutusV2Scripts()?.toCbor()).toBe(scripts);
+    expect(signed.includes(datums!)).toBe(true);
+    expect(signed.includes(scripts!)).toBe(true);
+  });
+
   it("keeps existing witnesses, redeemers, metadata and pool relays", () => {
     const existing: [string, string] = ["11".repeat(32), "22".repeat(64)];
     const tx = populatedTx(existing);

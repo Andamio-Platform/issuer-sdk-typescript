@@ -100,6 +100,15 @@ export function populatedTx(existingWitness: [string, string]): string {
           executionUnits: { memory: 1, steps: 2 },
         },
       ],
+      datums: [7n, new Uint8Array([1, 2, 3])],
+      scripts: [
+        {
+          __type: Cardano.ScriptType.Plutus,
+          version: Cardano.PlutusLanguageVersion.V2,
+          bytes:
+            "4e4d01000033222220051200120011" as Cardano.PlutusScript["bytes"],
+        },
+      ],
     },
     auxiliaryData: { blob: new Map([[674n, "hello"]]) },
     isValid: true,
