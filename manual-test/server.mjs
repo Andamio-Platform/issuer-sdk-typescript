@@ -142,4 +142,4 @@ createServer(async (rq, rs) => {
     rs.writeHead(500);
     rs.end(String(e));
   }
-}).listen(3001, () => console.log("http://localhost:3001"));
+}).listen(3001, "127.0.0.1", () => console.log("http://localhost:3001"));
