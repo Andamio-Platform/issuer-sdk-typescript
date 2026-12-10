@@ -33,6 +33,7 @@ async function unsignedFor(address) {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ _addresses: [address], _extended: true }),
+    signal: AbortSignal.timeout(10_000),
   });
   if (!res.ok) throw new Error(`Koios address_utxos: HTTP ${res.status}`);
   const utxos = await res.json();
