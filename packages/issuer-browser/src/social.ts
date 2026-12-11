@@ -100,3 +100,6 @@ function networkOfAddress(address: string): Network | undefined {
   if (address.startsWith("addr_test1")) return "preprod";
   return undefined;
 }
+
+// This entry point also exports the shared names.
+export * from "./shared.js";

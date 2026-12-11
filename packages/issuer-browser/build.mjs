@@ -1,6 +1,11 @@
-// Bundles src/index.ts into one browser ES module, dist/index.js, with every
-// third-party dependency inlined. Integrators need no bundler setup, no
-// aliases and no polyfills. The .d.ts files come from `tsc` (see package.json).
+// Bundles src/index.ts, src/social.ts and src/browser-wallet.ts into browser ES
+// modules in dist/ (dist/index.js, dist/social.js, dist/browser-wallet.js and
+// the shared chunks in dist/chunks/), with every third-party dependency
+// inlined. Integrators need no bundler setup, no aliases and no polyfills.
+// Code the entries share, such as SignerError, is in shared chunks, so it is one
+// copy whichever entry an app imports; UTXOS is reachable from the social
+// signer only, so dist/browser-wallet.js loads none of it. The .d.ts files
+// come from `tsc` (see package.json).
 //
 // Dependencies are rewritten at build time, and only here. Each rewrite keeps
 // the paths this package uses and makes any other use throw, naming the
@@ -22,11 +27,14 @@
 //   - Packages that are pure ESM with no side effects on import are marked
 //     `sideEffects: false`, so esbuild drops the ones this bundle never uses.
 //     UTXOS's root module still runs its setup, which the smoke test covers.
+//     That setup stays in the chunks of the social path (package.json
+//     `sideEffects` lists them), and the browser-wallet entry never loads it.
 //
-// The build also writes dist/index.js.map and dist/THIRD_PARTY_NOTICES.md (name,
-// version, licence and licence text of every bundled package), and fails when
-// a @meshsdk package would be bundled twice or the @meshsdk/bitcoin stand-in no
-// longer matches the version UTXOS depends on.
+// The build also writes a source map beside every output file and
+// dist/THIRD_PARTY_NOTICES.md (name, version, licence and licence text of
+// every bundled package), and fails when a @meshsdk package would be bundled
+// twice or the @meshsdk/bitcoin stand-in no longer matches the version UTXOS
+// depends on.
 //
 // Usage: node build.mjs [metafile-path]
 import {
@@ -152,8 +160,14 @@ const metafilePath = process.argv[2];
 // tsc writes declarations into dist/ after this step, so start from an empty dist/.
 rmSync(resolve(here, "dist"), { recursive: true, force: true });
 const result = await build({
-  entryPoints: [resolve(here, "src", "index.ts")],
-  outfile: resolve(here, "dist", "index.js"),
+  entryPoints: {
+    index: resolve(here, "src", "index.ts"),
+    social: resolve(here, "src", "social.ts"),
+    "browser-wallet": resolve(here, "src", "browser-wallet.ts"),
+  },
+  outdir: resolve(here, "dist"),
+  chunkNames: "chunks/[name]-[hash]",
+  splitting: true,
   bundle: true,
   format: "esm",
   platform: "browser",
@@ -254,7 +268,7 @@ function notices(bundled) {
   return [
     "# Third-party notices",
     "",
-    "dist/index.js bundles the packages below. Each entry gives the package, its",
+    "The files in dist/ bundle the packages below. Each entry gives the package, its",
     "version, the licence its package.json declares and the licence text it ships.",
     "",
     ...sorted.flatMap((e) => [

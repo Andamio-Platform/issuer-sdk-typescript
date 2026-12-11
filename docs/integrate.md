@@ -327,7 +327,9 @@ thrown before any request, and the signal's `reason` when you abort a call.
 CIP-30 wallet extension (Eternl, Lace, …) and `createSocialSigner` for a
 social login through UTXOS. Both take the `network` from your config route;
 the social signer also takes the social login's project id, `project_id` from
-`config()`, as `socialProjectId`.
+`config()`, as `socialProjectId`. An app that uses one of them can import from
+`@andamio/issuer-browser/social` or `@andamio/issuer-browser/browser-wallet`;
+the browser-wallet entry leaves out the UTXOS SDK.
 
 One signer serves the whole session. It signs transactions only for the
 address your server verified at sign-in: pass it as

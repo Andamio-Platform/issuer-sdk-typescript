@@ -84,3 +84,6 @@ function cip30Code(error: unknown): number | undefined {
   }
   return undefined;
 }
+
+// This entry point also exports the shared names.
+export * from "./shared.js";

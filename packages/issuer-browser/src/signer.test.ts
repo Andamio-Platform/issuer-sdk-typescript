@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { Serialization, TxCBOR } from "@meshsdk/core-cst";
+import { HexBlob, Serialization, TxCBOR } from "@meshsdk/core-cst";
 
 import {
   addVkeyWitnesses,
@@ -84,6 +84,45 @@ describe("addVkeyWitnesses", () => {
 
     expect(bodyHexOf(signed)).toBe(indefinite);
     expect(signed.includes(indefinite)).toBe(true);
+  });
+
+  it("keeps Plutus datums and scripts byte-for-byte", () => {
+    // Witness-set datums feed script_data_hash: re-encoding them would make a
+    // script transaction fail at submit. The datums are encoded the way other
+    // tools may write them, not the way cardano-sdk would: an indefinite-length
+    // list and a non-minimal integer, so any re-encoding changes their bytes.
+    const indefiniteList = "9f0102ff";
+    const nonMinimalSeven = "1b0000000000000007";
+    const unsigned = Serialization.Transaction.fromCbor(
+      TxCBOR(populatedTx(["11".repeat(32), "22".repeat(64)])),
+    );
+    const witnesses = unsigned.witnessSet();
+    witnesses.setPlutusData(
+      Serialization.CborSet.fromCbor(
+        HexBlob(`d9010282${indefiniteList}${nonMinimalSeven}`),
+        Serialization.PlutusData.fromCbor,
+      ),
+    );
+    unsigned.setWitnessSet(witnesses);
+    const tx = unsigned.toCbor();
+    const before = Serialization.Transaction.fromCbor(TxCBOR(tx)).witnessSet();
+    const datums = before.plutusData()?.toCbor();
+    const scripts = before.plutusV2Scripts()?.toCbor();
+    expect(datums).toContain(indefiniteList + nonMinimalSeven);
+    expect(scripts).toBeDefined();
+
+    const signed = addVkeyWitnesses(
+      tx,
+      witnessSetHex([vkeyWitnessFor(tx, testKey())]),
+    );
+
+    const after = Serialization.Transaction.fromCbor(
+      TxCBOR(signed),
+    ).witnessSet();
+    expect(after.plutusData()?.toCbor()).toBe(datums);
+    expect(after.plutusV2Scripts()?.toCbor()).toBe(scripts);
+    expect(signed.includes(datums!)).toBe(true);
+    expect(signed.includes(scripts!)).toBe(true);
   });
 
   it("keeps existing witnesses, redeemers, metadata and pool relays", () => {

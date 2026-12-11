@@ -8,6 +8,14 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./social": {
+      "types": "./dist/social.d.ts",
+      "default": "./dist/social.js"
+    },
+    "./browser-wallet": {
+      "types": "./dist/browser-wallet.d.ts",
+      "default": "./dist/browser-wallet.js"
     }
   },
   "files": [
@@ -17,7 +25,10 @@
     "!src/test/**"
   ],
   "sideEffects": [
-    "./dist/index.js"
+    "./dist/index.js",
+    "./dist/social.js",
+    "./dist/browser-wallet.js",
+    "./dist/chunks/*.js"
   ],
   "repository": {
     "type": "git",
