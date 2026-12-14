@@ -147,7 +147,11 @@ another user's address.
    the user's session and send `nonce` to the page.
 2. **Sign** (page, `connectWallet` then `signIn`): `signer.connect()`, then
    `signer.signIn(nonce)`. Each may open a window, so each runs from its own
-   click (see [the signers](#the-signers)).
+   click (see [the signers](#the-signers)). `signIn` signs with the wallet's
+   change address; to sign with another address the wallet holds, pass
+   `signIn(nonce, { address })`, and a wallet that does not hold it fails with
+   `wrong_address`. `connect()` returns every address the wallet holds as
+   `addresses`, next to the change `address`.
 3. **Verify** (`postVerify`): remove the nonce from the session first, so each
    nonce is tried once, then `signIn.verify(proof, issued, { network })`. On
    `ok`, give the session a new ID (your framework's session regeneration), so
@@ -345,6 +349,12 @@ such as a build happens before the click that signs. A user's first write
 takes three clicks (connect, sign in, sign), each later write one, and a page
 reload one more to connect again. The example calls the browser-wallet signer
 the same way, so one flow serves both.
+
+`disconnect()` signs the wallet out. On the social signer it opens a window
+to end the login session, so run it from a click; the signer must be
+connected first (after a reload, `connect()` then `disconnect()`), and it
+stays connected if the call fails. On the browser-wallet signer it only
+forgets the enabled wallet, which may still list your site as connected.
 
 A failed call throws a `SignerError`; its codes are in the
 [`@andamio/issuer-browser` README](../packages/issuer-browser/README.md).

@@ -317,14 +317,17 @@ describe("browser wallet signer (CIP-30 through Mesh), built bundle", () => {
     removeCip30Wallets();
   });
 
-  it("connect enables the wallet and returns its change address as bech32", async () => {
+  it("connect enables the wallet and returns its change address and held addresses as bech32", async () => {
     installCip30Wallet(WALLET, { networkId: 0, used: [other], change: mine });
     const signer = bundle.createBrowserWalletSigner({
       network: "preprod",
       walletId: WALLET,
     });
 
-    expect(await signer.connect()).toEqual({ address: mine });
+    expect(await signer.connect()).toEqual({
+      address: mine,
+      addresses: [other, mine],
+    });
   });
 
   it("connect maps a refused enable (APIError -3) to declined", async () => {

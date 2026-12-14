@@ -63,6 +63,24 @@ An address passed to `sign()` takes precedence. With neither, `sign()` throws
 a `TypeError`. The signer never takes the address from `signIn()`: only your
 server knows which address it verified.
 
+`connect()` returns `{ address, addresses }`: `address` is the wallet's change
+address, and `addresses` is every bech32 address it holds, the used addresses
+and the change address, once each.
+
+`signIn(nonce)` signs with the change address. To sign with another address
+the wallet holds, pass it: `signIn(nonce, { address })`. A wallet that does not
+hold it fails with `wrong_address`, before anything is signed.
+
+`disconnect()` signs the wallet out, and a later `connect()` starts again:
+
+- Social signer: ends the login session in UTXOS's window. It opens a window,
+  so run it from a click. The signer must be connected first (after a reload,
+  `connect()`, then `disconnect()`), or it throws `not_connected`. If it fails,
+  for example with `popup_blocked` or `declined`, the signer stays connected.
+- Browser-wallet signer: CIP-30 has no disconnect, so this only makes the
+  signer forget the enabled wallet. The wallet may still list your site as
+  connected. It opens no window and does not fail.
+
 A factory given a `network` other than `mainnet` or `preprod` throws a
 `TypeError`. A failed call throws a `SignerError` with a `code`:
 
@@ -72,8 +90,8 @@ A factory given a `network` other than `mainnet` or `preprod` throws a
 | `popup_blocked` | Social signer only: the browser blocked UTXOS's window. Retry from a click.                                              |
 | `busy`          | Another call on this signer is still open. That call is unaffected. If the wallet never answers it, create a new signer. |
 | `wrong_network` | The wallet is on another network than the signer's.                                                                      |
-| `wrong_address` | The wallet does not hold the session's address.                                                                          |
-| `not_connected` | `signIn()` or `sign()` before a successful `connect()`.                                                                  |
+| `wrong_address` | The wallet does not hold the session's address, or the address passed to `signIn()`.                                     |
+| `not_connected` | `signIn()` or `sign()` before a successful `connect()`; `disconnect()` on the social signer likewise.                    |
 | `refused`       | Any other wallet failure. Handle codes you don't know, which later versions may add, as this.                            |
 
 A browser wallet reports only mainnet or "a test network", so one on preview

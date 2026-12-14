@@ -48,6 +48,8 @@ export function createBrowserWalletSigner(
         // Partial signing, witness set only: beta.5's `signTx` returns the wallet's
         // CIP-30 witness set. (`signTxReturnFullTx` is not used.)
         signTx: (unsignedTx) => wallet.signTx(unsignedTx, true),
+        // CIP-30 has no disconnect: the signer only forgets the enabled wallet.
+        disconnect: async () => undefined,
       };
     },
     classify: (error, operation): SignerErrorCode =>

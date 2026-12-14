@@ -47,7 +47,7 @@ describe("createBrowserWalletSigner", () => {
     it("enables the wallet and returns its change address", async () => {
       const api = installCip30Wallet(WALLET, {
         networkId: 0,
-        used: [mine],
+        used: [other],
         change: mine,
       });
       const signer = createBrowserWalletSigner({
@@ -55,7 +55,10 @@ describe("createBrowserWalletSigner", () => {
         walletId: WALLET,
       });
 
-      await expect(signer.connect()).resolves.toEqual({ address: mine });
+      await expect(signer.connect()).resolves.toEqual({
+        address: mine,
+        addresses: [other, mine],
+      });
       expect(api.getChangeAddress).toHaveBeenCalled();
     });
 
@@ -115,6 +118,52 @@ describe("createBrowserWalletSigner", () => {
     });
   });
 
+  describe("disconnect", () => {
+    it("forgets the enabled wallet, locally", async () => {
+      const api = installCip30Wallet(WALLET, {
+        networkId: 0,
+        used: [mine],
+        change: mine,
+      });
+      const signer = createBrowserWalletSigner({
+        network: "preprod",
+        walletId: WALLET,
+      });
+      await signer.connect();
+
+      await expect(signer.disconnect()).resolves.toBeUndefined();
+      expect(await codeOf(signer.signIn("n"))).toBe("not_connected");
+      expect(api.signData).not.toHaveBeenCalled();
+    });
+
+    it("resolves when no wallet was ever connected", async () => {
+      const signer = createBrowserWalletSigner({
+        network: "preprod",
+        walletId: WALLET,
+      });
+
+      await expect(signer.disconnect()).resolves.toBeUndefined();
+    });
+
+    it("enables the wallet again on the next connect", async () => {
+      installCip30Wallet(WALLET, { networkId: 0, used: [mine], change: mine });
+      const signer = createBrowserWalletSigner({
+        network: "preprod",
+        walletId: WALLET,
+      });
+      await signer.connect();
+      await signer.disconnect();
+
+      await expect(signer.connect()).resolves.toMatchObject({ address: mine });
+      const enable = (
+        globalThis as unknown as {
+          cardano: Record<string, { enable: { mock: { calls: unknown[] } } }>;
+        }
+      ).cardano[WALLET]?.enable;
+      expect(enable?.mock.calls).toHaveLength(2);
+    });
+  });
+
   describe("signIn", () => {
     it("signs the nonce's UTF-8 bytes as hex with the change address and returns the proof", async () => {
       const api = installCip30Wallet(WALLET, {
@@ -143,6 +192,43 @@ describe("createBrowserWalletSigner", () => {
         Buffer.from("nonce-ü-123", "utf8").toString("hex"),
       );
       expect(addressArg).toBe(mine);
+    });
+
+    it("signs with a chosen address the wallet holds", async () => {
+      const api = installCip30Wallet(WALLET, {
+        networkId: 0,
+        used: [other],
+        change: mine,
+      });
+      api.signData.mockResolvedValue({ signature: "8458aa", key: "a4010103" });
+      const signer = createBrowserWalletSigner({
+        network: "preprod",
+        walletId: WALLET,
+      });
+      await signer.connect();
+
+      const proof = await signer.signIn("n", { address: other });
+
+      expect(proof.address).toBe(other);
+      expect(api.signData.mock.calls[0]?.[0]).toBe(other);
+    });
+
+    it("throws wrong_address for an address the wallet does not hold", async () => {
+      const api = installCip30Wallet(WALLET, {
+        networkId: 0,
+        used: [mine],
+        change: mine,
+      });
+      const signer = createBrowserWalletSigner({
+        network: "preprod",
+        walletId: WALLET,
+      });
+      await signer.connect();
+
+      expect(await codeOf(signer.signIn("n", { address: other }))).toBe(
+        "wrong_address",
+      );
+      expect(api.signData).not.toHaveBeenCalled();
     });
 
     it("throws not_connected before connect", async () => {
