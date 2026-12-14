@@ -79,7 +79,11 @@ hold it fails with `wrong_address`, before anything is signed.
   for example with `popup_blocked` or `declined`, the signer stays connected.
 - Browser-wallet signer: CIP-30 has no disconnect, so this only makes the
   signer forget the enabled wallet. The wallet may still list your site as
-  connected. It opens no window and does not fail.
+  connected. It opens no window, and fails only with `busy` while another
+  call is open.
+
+Either way, `disconnect()` does not end your app's own session: sign the user
+out on your server as well.
 
 A factory given a `network` other than `mainnet` or `preprod` throws a
 `TypeError`. A failed call throws a `SignerError` with a `code`:

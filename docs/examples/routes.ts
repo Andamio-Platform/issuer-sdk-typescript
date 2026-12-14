@@ -143,7 +143,8 @@ export function getSession(session: Session): Reply {
 
 /**
  * POST /api/account: the user's account, created under `alias` if the address
- * has none. An address can hold several accounts; this app uses the first.
+ * has none. An address can hold several accounts: this returns `alias` when the
+ * address lists it, else its first account, and `accounts` lists them all.
  */
 export async function postAccount(
   session: Session,

@@ -221,7 +221,7 @@ describe("createSocialSigner", () => {
       disable.mockRejectedValueOnce(apiError(2, "Closed"));
 
       expect(await codeOf(signer.disconnect())).toBe("declined");
-      expect(await codeOf(signer.signIn("n"))).not.toBe("not_connected");
+      await expect(signer.disconnect()).resolves.toBeUndefined();
     });
 
     it("maps any other failure to refused", async () => {

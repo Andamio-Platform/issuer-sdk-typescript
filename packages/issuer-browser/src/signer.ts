@@ -69,7 +69,8 @@ export interface Signer {
    * window, so call it from a click; it must be connected first, and it stays
    * connected when the call fails. The browser-wallet signer only forgets the
    * enabled wallet: CIP-30 has no disconnect, so the wallet may still list the
-   * site as connected. Either way a later `connect()` starts again.
+   * site as connected. Either way a later `connect()` starts again. It does not
+   * end the app's own session.
    */
   disconnect(): Promise<void>;
   /**
@@ -111,9 +112,10 @@ export interface SignerOptions {
 export type Operation = "connect" | "signIn" | "sign" | "disconnect";
 
 /**
- * CIP-30 user-declined codes per operation: APIError -3 (Refused) for enable,
+ * User-declined codes per operation. CIP-30: APIError -3 (Refused) for enable,
  * DataSignError 3 for signData, TxSignError 2 for signTx. UTXOS's window
- * reports a closed or declined window with the same codes.
+ * reports a closed or declined window with the same codes, and with code 2
+ * when signing out, which CIP-30 has no call for.
  */
 export const DECLINED_CODE: Record<Operation, number> = {
   connect: -3,
@@ -148,8 +150,9 @@ export interface WalletAdapter {
 }
 
 /**
- * Builds the connect / signIn / sign triple over one wallet adapter. Throws a
- * TypeError when `network` is not one of the {@link Network} names.
+ * Builds the connect / signIn / disconnect / sign signer over one wallet
+ * adapter. Throws a TypeError when `network` is not one of the {@link Network}
+ * names.
  */
 export function createSigner(
   options: SignerOptions,

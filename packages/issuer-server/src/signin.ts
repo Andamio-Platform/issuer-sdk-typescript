@@ -170,7 +170,7 @@ export const signIn = {
    */
   challenge(options: {
     domain: string;
-    statement?: string;
+    statement?: string | undefined;
     ttlMs?: number;
   }): SignInChallenge {
     const { domain, statement = DEFAULT_STATEMENT } = options;
