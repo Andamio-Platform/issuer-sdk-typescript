@@ -86,12 +86,15 @@ function reject(reason: SignInFailure): never {
   throw new Rejected(reason);
 }
 
-/** Whether the text holds a C0 or C1 control character, newlines included. */
-function hasControl(text: string): boolean {
-  return [...text].some((ch) => {
-    const code = ch.codePointAt(0) ?? 0;
-    return code < 0x20 || (code >= 0x7f && code <= 0x9f);
-  });
+/**
+ * Whether the text holds a character the wallet would not show plainly: a C0
+ * or C1 control (newlines included), a format character such as a
+ * bidirectional override or a zero-width space, a line or paragraph
+ * separator, or a lone surrogate.
+ */
+const HIDDEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Cs}]/u;
+function hasHidden(text: string): boolean {
+  return HIDDEN.test(text);
 }
 
 const isBytes = (value: unknown): value is Uint8Array =>
@@ -156,8 +159,8 @@ export const signIn = {
    * The nonce names `domain`, the site the wallet is asked to sign in to, so a
    * signature for one site does not verify for another: `verify` compares the
    * signed text with the whole nonce. Give the site's own domain, e.g.
-   * `app.example.com`. The text must be non-empty, with no control characters
-   * or newlines.
+   * `app.example.com`. The text must be non-empty, with no control or format
+   * characters, newlines or line separators.
    *
    * The nonce reads `<domain> asks you to sign in. <statement> Nonce: <hex>`.
    * `statement` defaults to "This proves the wallet is yours and moves no
@@ -174,18 +177,18 @@ export const signIn = {
     ttlMs?: number;
   }): SignInChallenge {
     const { domain, statement = DEFAULT_STATEMENT } = options;
-    if (typeof domain !== "string" || domain === "" || hasControl(domain)) {
+    if (typeof domain !== "string" || domain === "" || hasHidden(domain)) {
       throw new TypeError(
-        "domain must be a non-empty string with no control characters or newlines",
+        "domain must be a non-empty string with no control or format characters, newlines or line separators",
       );
     }
     if (
       typeof statement !== "string" ||
       statement.trim() === "" ||
-      hasControl(statement)
+      hasHidden(statement)
     ) {
       throw new TypeError(
-        "statement must be a non-blank string with no control characters or newlines",
+        "statement must be a non-blank string with no control or format characters, newlines or line separators",
       );
     }
     const ttl = options.ttlMs ?? DEFAULT_TTL_MS;

@@ -152,6 +152,14 @@ describe("signIn.challenge", () => {
     { name: "a statement with a carriage return", value: "Sign\rin." },
     { name: "a statement with a NUL", value: "Sign\u0000in." },
     { name: "a statement with a C1 control", value: "Sign\u0085in." },
+    {
+      name: "a statement with a right-to-left override",
+      value: "Sign\u202ein.",
+    },
+    { name: "a statement with a zero-width space", value: "Sign\u200bin." },
+    { name: "a statement with a line separator", value: "Sign\u2028in." },
+    { name: "a statement with a paragraph separator", value: "Sign\u2029in." },
+    { name: "a statement with a lone surrogate", value: "Sign\ud800in." },
     { name: "a non-string statement", value: 42 },
   ])("throws a TypeError for $name", ({ value }) => {
     expect(() =>
@@ -160,6 +168,13 @@ describe("signIn.challenge", () => {
         statement: value as unknown as string,
       }),
     ).toThrow(TypeError);
+  });
+
+  it("accepts a statement with accents and an emoji", () => {
+    const statement = "Connecte-toi pour réclamer ton certificat 🎓.";
+    expect(signIn.challenge({ domain: DOMAIN, statement }).nonce).toContain(
+      ` ${statement} Nonce: `,
+    );
   });
 
   it("issues a different nonce every time", () => {
@@ -191,6 +206,13 @@ describe("signIn.challenge", () => {
     { name: "a domain with a NUL", value: "app\u0000.example" },
     { name: "a domain with DEL", value: "app\u007f.example" },
     { name: "a domain with a C1 control", value: "app\u0085.example" },
+    {
+      name: "a domain with a right-to-left override",
+      value: "app\u202e.example",
+    },
+    { name: "a domain with a zero-width space", value: "app\u200b.example" },
+    { name: "a domain with a line separator", value: "app\u2028.example" },
+    { name: "a domain with a lone surrogate", value: "app\udc00.example" },
     { name: "a non-string domain", value: 42 },
   ])("throws a TypeError for $name", ({ value }) => {
     expect(() =>
