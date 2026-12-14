@@ -49,6 +49,7 @@ export type SignInResult =
   { ok: true; address: string } | { ok: false; reason: SignInFailure };
 
 const DEFAULT_TTL_MS = 5 * 60 * 1000;
+const DEFAULT_STATEMENT = "This proves the wallet is yours and moves no funds.";
 const NETWORK_NIBBLE: Record<SignInNetwork, number> = {
   mainnet: 1,
   preprod: 0,
@@ -85,12 +86,15 @@ function reject(reason: SignInFailure): never {
   throw new Rejected(reason);
 }
 
-/** Whether the text holds a C0 or C1 control character, newlines included. */
-function hasControl(text: string): boolean {
-  return [...text].some((ch) => {
-    const code = ch.codePointAt(0) ?? 0;
-    return code < 0x20 || (code >= 0x7f && code <= 0x9f);
-  });
+/**
+ * Whether the text holds a character the wallet would not show plainly: a C0
+ * or C1 control (newlines included), a format character such as a
+ * bidirectional override or a zero-width space, a line or paragraph
+ * separator, or a lone surrogate.
+ */
+const HIDDEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Cs}]/u;
+function hasHidden(text: string): boolean {
+  return HIDDEN.test(text);
 }
 
 const isBytes = (value: unknown): value is Uint8Array =>
@@ -155,17 +159,36 @@ export const signIn = {
    * The nonce names `domain`, the site the wallet is asked to sign in to, so a
    * signature for one site does not verify for another: `verify` compares the
    * signed text with the whole nonce. Give the site's own domain, e.g.
-   * `app.example.com`. The text must be non-empty, with no control characters
-   * or newlines.
+   * `app.example.com`. The text must be non-empty, with no control or format
+   * characters, newlines, line separators or unpaired surrogates.
+   *
+   * The nonce reads `<domain> asks you to sign in. <statement> Nonce: <hex>`.
+   * `statement` defaults to "This proves the wallet is yours and moves no
+   * funds."; pass your own to tell the user what signing in is for. It has the
+   * same rules as `domain`, and may not be only spaces.
    *
    * @param options.domain The site the nonce is issued for. Required.
+   * @param options.statement The sentence between the domain and the nonce.
    * @param options.ttlMs How long the nonce is accepted. Defaults to 5 minutes.
    */
-  challenge(options: { domain: string; ttlMs?: number }): SignInChallenge {
-    const { domain } = options;
-    if (typeof domain !== "string" || domain === "" || hasControl(domain)) {
+  challenge(options: {
+    domain: string;
+    statement?: string | undefined;
+    ttlMs?: number;
+  }): SignInChallenge {
+    const { domain, statement = DEFAULT_STATEMENT } = options;
+    if (typeof domain !== "string" || domain === "" || hasHidden(domain)) {
       throw new TypeError(
-        "domain must be a non-empty string with no control characters or newlines",
+        "domain must be a non-empty string with no control or format characters, newlines, line separators or unpaired surrogates",
+      );
+    }
+    if (
+      typeof statement !== "string" ||
+      statement.trim() === "" ||
+      hasHidden(statement)
+    ) {
+      throw new TypeError(
+        "statement must be a non-blank string with no control or format characters, newlines, line separators or unpaired surrogates",
       );
     }
     const ttl = options.ttlMs ?? DEFAULT_TTL_MS;
@@ -173,7 +196,7 @@ export const signIn = {
       throw new TypeError("ttlMs must be a positive number");
     }
     return {
-      nonce: `${domain} asks you to sign in. This proves the wallet is yours and moves no funds. Nonce: ${Buffer.from(randomBytes(32)).toString("hex")}`,
+      nonce: `${domain} asks you to sign in. ${statement} Nonce: ${Buffer.from(randomBytes(32)).toString("hex")}`,
       expires_at: new Date(Date.now() + ttl).toISOString(),
     };
   },

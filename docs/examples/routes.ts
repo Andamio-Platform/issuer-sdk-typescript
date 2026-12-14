@@ -143,7 +143,8 @@ export function getSession(session: Session): Reply {
 
 /**
  * POST /api/account: the user's account, created under `alias` if the address
- * has none. An address can hold several accounts; this app uses the first.
+ * has none. An address can hold several accounts: this returns `alias` when the
+ * address lists it, else its first account, and `accounts` lists them all.
  */
 export async function postAccount(
   session: Session,
@@ -159,8 +160,13 @@ export async function postAccount(
   );
   switch (result.status) {
     case "exists":
+      // `accounts` lists every alias the address holds: with more than one,
+      // the page can let the user switch to another.
       session.alias = result.alias;
-      return { status: 200, body: { alias: result.alias } };
+      return {
+        status: 200,
+        body: { alias: result.alias, accounts: result.accounts },
+      };
     case "taken":
       return { status: 409, body: { error: "alias_taken" } };
     case "created":

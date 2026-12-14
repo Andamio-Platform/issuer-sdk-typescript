@@ -133,6 +133,50 @@ describe("signIn.challenge", () => {
     expect(expires - before).toBeLessThanOrEqual(5 * 60_000 + 1000);
   });
 
+  it("puts a statement in place of the default middle sentence", () => {
+    const challenge = signIn.challenge({
+      domain: DOMAIN,
+      statement: "Sign in to claim your certificate.",
+    });
+    expect(challenge.nonce).toMatch(
+      new RegExp(
+        `^${DOMAIN.replace(/[.]/g, "\\.")} asks you to sign in\\. Sign in to claim your certificate\\. Nonce: [0-9a-f]{64}$`,
+      ),
+    );
+  });
+
+  it.each([
+    { name: "an empty statement", value: "" },
+    { name: "a statement of only spaces", value: "   " },
+    { name: "a statement with a newline", value: "Sign in.\nNonce: 00" },
+    { name: "a statement with a carriage return", value: "Sign\rin." },
+    { name: "a statement with a NUL", value: "Sign\u0000in." },
+    { name: "a statement with a C1 control", value: "Sign\u0085in." },
+    {
+      name: "a statement with a right-to-left override",
+      value: "Sign\u202ein.",
+    },
+    { name: "a statement with a zero-width space", value: "Sign\u200bin." },
+    { name: "a statement with a line separator", value: "Sign\u2028in." },
+    { name: "a statement with a paragraph separator", value: "Sign\u2029in." },
+    { name: "a statement with a lone surrogate", value: "Sign\ud800in." },
+    { name: "a non-string statement", value: 42 },
+  ])("throws a TypeError for $name", ({ value }) => {
+    expect(() =>
+      signIn.challenge({
+        domain: DOMAIN,
+        statement: value as unknown as string,
+      }),
+    ).toThrow(TypeError);
+  });
+
+  it("accepts a statement with accents and an emoji", () => {
+    const statement = "Connecte-toi pour réclamer ton certificat 🎓.";
+    expect(signIn.challenge({ domain: DOMAIN, statement }).nonce).toContain(
+      ` ${statement} Nonce: `,
+    );
+  });
+
   it("issues a different nonce every time", () => {
     expect(signIn.challenge({ domain: DOMAIN }).nonce).not.toBe(
       signIn.challenge({ domain: DOMAIN }).nonce,
@@ -162,6 +206,14 @@ describe("signIn.challenge", () => {
     { name: "a domain with a NUL", value: "app\u0000.example" },
     { name: "a domain with DEL", value: "app\u007f.example" },
     { name: "a domain with a C1 control", value: "app\u0085.example" },
+    {
+      name: "a domain with a right-to-left override",
+      value: "app\u202e.example",
+    },
+    { name: "a domain with a zero-width space", value: "app\u200b.example" },
+    { name: "a domain with a line separator", value: "app\u2028.example" },
+    { name: "a domain with a paragraph separator", value: "app\u2029.example" },
+    { name: "a domain with a lone surrogate", value: "app\udc00.example" },
     { name: "a non-string domain", value: 42 },
   ])("throws a TypeError for $name", ({ value }) => {
     expect(() =>
@@ -580,6 +632,21 @@ describe("signIn.verify: input types and binding", () => {
       ok: false,
       reason: "nonce_mismatch",
     });
+  });
+
+  it("verifies a nonce issued with a statement", () => {
+    const issued = signIn.challenge({
+      domain: DOMAIN,
+      statement: "Sign in to claim your certificate.",
+    });
+    const signed = prove({
+      signer,
+      header,
+      payload: new TextEncoder().encode(issued.nonce),
+    });
+    expect(signIn.verify(signed, issued, { network: "mainnet" })).toMatchObject(
+      { ok: true },
+    );
   });
 });
 

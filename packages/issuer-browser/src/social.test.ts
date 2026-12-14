@@ -31,6 +31,8 @@ interface UtxosCardano {
   signTx: ReturnType<typeof vi.fn>;
 }
 
+const disable = vi.fn();
+
 function utxosWallet(address: string): UtxosCardano {
   return {
     getChangeAddressBech32: vi.fn(async () => address),
@@ -44,6 +46,7 @@ function utxosWallet(address: string): UtxosCardano {
 function enableResolves(cardano: UtxosCardano): void {
   vi.mocked(Web3Wallet.enable).mockResolvedValueOnce({
     cardano,
+    disable,
   } as unknown as Web3Wallet);
 }
 
@@ -71,6 +74,8 @@ function apiError(code: number, info: string): ApiError {
 }
 
 beforeEach(() => {
+  disable.mockReset();
+  disable.mockResolvedValue({ success: true, data: { method: "disable" } });
   vi.mocked(Web3Wallet.enable).mockReset();
   vi.mocked(Web3Wallet.enable).mockImplementation(async () => {
     throw new Error("enable was not set up for this test");
@@ -87,7 +92,10 @@ describe("createSocialSigner", () => {
         socialProjectId: "proj_1",
       });
 
-      await expect(signer.connect()).resolves.toEqual({ address: mine });
+      await expect(signer.connect()).resolves.toEqual({
+        address: mine,
+        addresses: [mine],
+      });
       expect(Web3Wallet.enable).toHaveBeenCalledWith({
         projectId: "proj_1",
         networkId: 0,
@@ -106,9 +114,15 @@ describe("createSocialSigner", () => {
 
       const first = signer.connect();
       expect(await codeOf(signer.connect())).toBe("busy");
-      resolveEnable({ cardano: utxosWallet(mine) } as unknown as Web3Wallet);
+      resolveEnable({
+        cardano: utxosWallet(mine),
+        disable,
+      } as unknown as Web3Wallet);
 
-      await expect(first).resolves.toEqual({ address: mine });
+      await expect(first).resolves.toEqual({
+        address: mine,
+        addresses: [mine],
+      });
       expect(Web3Wallet.enable).toHaveBeenCalledTimes(1);
     });
 
@@ -163,6 +177,61 @@ describe("createSocialSigner", () => {
     });
   });
 
+  describe("disconnect", () => {
+    async function connectedSigner() {
+      enableResolves(utxosWallet(mine));
+      const signer = createSocialSigner({
+        network: "preprod",
+        socialProjectId: "proj_1",
+      });
+      await signer.connect();
+      return signer;
+    }
+
+    it("ends the login session through the window and leaves the signer not connected", async () => {
+      const signer = await connectedSigner();
+
+      await expect(signer.disconnect()).resolves.toBeUndefined();
+      expect(disable).toHaveBeenCalledTimes(1);
+      expect(await codeOf(signer.signIn("n"))).toBe("not_connected");
+    });
+
+    it("throws not_connected, opening no window, before connect", async () => {
+      const signer = createSocialSigner({
+        network: "preprod",
+        socialProjectId: "proj_1",
+      });
+
+      expect(await codeOf(signer.disconnect())).toBe("not_connected");
+      expect(disable).not.toHaveBeenCalled();
+    });
+
+    it("maps a blocked popup to popup_blocked and stays connected", async () => {
+      const signer = await connectedSigner();
+      disable.mockRejectedValueOnce(
+        new Error("Popup blocked. Please allow popups for this site."),
+      );
+
+      expect(await codeOf(signer.disconnect())).toBe("popup_blocked");
+      await expect(signer.disconnect()).resolves.toBeUndefined();
+    });
+
+    it("maps a closed window (ApiError 2) to declined and stays connected", async () => {
+      const signer = await connectedSigner();
+      disable.mockRejectedValueOnce(apiError(2, "Closed"));
+
+      expect(await codeOf(signer.disconnect())).toBe("declined");
+      await expect(signer.disconnect()).resolves.toBeUndefined();
+    });
+
+    it("maps any other failure to refused", async () => {
+      const signer = await connectedSigner();
+      disable.mockRejectedValueOnce(apiError(9, "Other"));
+
+      expect(await codeOf(signer.disconnect())).toBe("refused");
+    });
+  });
+
   describe("signIn", () => {
     it("signs the nonce's UTF-8 bytes as hex with the wallet address and returns the proof", async () => {
       const cardano = utxosWallet(mine);
@@ -189,6 +258,38 @@ describe("createSocialSigner", () => {
         mine,
         Buffer.from("nonce-ü-123", "utf8").toString("hex"),
       );
+    });
+
+    it("signs with a chosen address the window's account holds", async () => {
+      const cardano = utxosWallet(mine);
+      cardano.getUsedAddressesBech32.mockResolvedValue([other, mine]);
+      cardano.signData.mockResolvedValue({ signature: "84", key: "a4" });
+      enableResolves(cardano);
+      const signer = createSocialSigner({
+        network: "preprod",
+        socialProjectId: "proj_1",
+      });
+      await signer.connect();
+
+      const proof = await signer.signIn("n", { address: other });
+
+      expect(proof.address).toBe(other);
+      expect(cardano.signData).toHaveBeenCalledWith(other, "6e");
+    });
+
+    it("throws wrong_address for an address the window's account does not hold", async () => {
+      const cardano = utxosWallet(mine);
+      enableResolves(cardano);
+      const signer = createSocialSigner({
+        network: "preprod",
+        socialProjectId: "proj_1",
+      });
+      await signer.connect();
+
+      expect(await codeOf(signer.signIn("n", { address: other }))).toBe(
+        "wrong_address",
+      );
+      expect(cardano.signData).not.toHaveBeenCalled();
     });
 
     it("throws not_connected before connect", async () => {

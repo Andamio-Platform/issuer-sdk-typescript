@@ -52,10 +52,27 @@ export interface SignInProof {
 }
 
 export interface Signer {
-  /** Enables the wallet. Call it from a click: browsers block wallet popups otherwise. */
-  connect(): Promise<{ address: string }>;
-  /** Signs the nonce's UTF-8 bytes with the connected wallet. */
-  signIn(nonce: string): Promise<SignInProof>;
+  /**
+   * Enables the wallet. Call it from a click: browsers block wallet popups
+   * otherwise. `address` is the wallet's change address; `addresses` is every
+   * bech32 address it holds (used addresses and the change address), once each.
+   */
+  connect(): Promise<{ address: string; addresses: string[] }>;
+  /**
+   * Signs the nonce's UTF-8 bytes with the connected wallet: with
+   * `options.address` if given, else with the change address. Throws
+   * `wrong_address` when the wallet does not hold `options.address`.
+   */
+  signIn(nonce: string, options?: SignInOptions): Promise<SignInProof>;
+  /**
+   * Signs the wallet out. The social signer ends the login session in UTXOS's
+   * window, so call it from a click; it must be connected first, and it stays
+   * connected when the call fails. The browser-wallet signer only forgets the
+   * enabled wallet: CIP-30 has no disconnect, so the wallet may still list the
+   * site as connected. Either way a later `connect()` starts again. It does not
+   * end the app's own session.
+   */
+  disconnect(): Promise<void>;
   /**
    * Asks the wallet for signatures on a built transaction and returns the same
    * transaction with those witnesses added. The body bytes are not changed.
@@ -66,6 +83,11 @@ export interface Signer {
    * second `connect()`.
    */
   sign(unsignedTx: string, options?: SignOptions): Promise<string>;
+}
+
+export interface SignInOptions {
+  /** The bech32 address to sign with. The wallet must hold it. Defaults to the change address. */
+  address?: string | undefined;
 }
 
 export interface SignOptions {
@@ -87,17 +109,20 @@ export interface SignerOptions {
   address?: string | undefined;
 }
 
-export type Operation = "connect" | "signIn" | "sign";
+export type Operation = "connect" | "signIn" | "sign" | "disconnect";
 
 /**
- * CIP-30 user-declined codes per operation: APIError -3 (Refused) for enable,
+ * User-declined codes per operation. CIP-30: APIError -3 (Refused) for enable,
  * DataSignError 3 for signData, TxSignError 2 for signTx. UTXOS's window
- * reports a closed or declined window with the same codes.
+ * reports a closed or declined window with the same codes, and with code 2
+ * when signing out, which CIP-30 has no call for.
  */
 export const DECLINED_CODE: Record<Operation, number> = {
   connect: -3,
   signIn: 3,
   sign: 2,
+  // UTXOS's window reports a closed window while signing out as code 2.
+  disconnect: 2,
 };
 
 /** What a wallet must do for `createSigner`. Each wallet adapter implements one. */
@@ -112,17 +137,22 @@ export interface WalletPort {
   ): Promise<{ signature: string; key: string }>;
   /** Asks for a witness set only, and returns it as CBOR hex. */
   signTx(unsignedTx: string): Promise<string>;
+  /** Signs the wallet out, or only forgets it where the wallet has no sign-out. */
+  disconnect(): Promise<void>;
 }
 
 export interface WalletAdapter {
   /** Enables the wallet. Throws the wallet's own error; `classify` maps it. */
   open(): Promise<WalletPort>;
   classify(error: unknown, operation: Operation): SignerErrorCode;
+  /** True when signing out needs the wallet's own window, so it needs a connection. */
+  disconnectNeedsWallet?: boolean;
 }
 
 /**
- * Builds the connect / signIn / sign triple over one wallet adapter. Throws a
- * TypeError when `network` is not one of the {@link Network} names.
+ * Builds the connect / signIn / disconnect / sign signer over one wallet
+ * adapter. Throws a TypeError when `network` is not one of the {@link Network}
+ * names.
  */
 export function createSigner(
   options: SignerOptions,
@@ -168,13 +198,21 @@ export function createSigner(
         throw failure(error, "connect");
       }
       const address = await query(() => opened.changeAddress());
+      const addresses = [...new Set(await query(() => opened.heldAddresses()))];
       port = opened;
-      return { address };
+      return { address, addresses };
     }),
 
-    signIn: exclusive(async (nonce: string) => {
+    signIn: exclusive(async (nonce: string, signInOptions?: SignInOptions) => {
       const wallet = connected();
-      const address = await query(() => wallet.changeAddress());
+      const address =
+        signInOptions?.address ?? (await query(() => wallet.changeAddress()));
+      if (
+        signInOptions?.address !== undefined &&
+        !(await query(() => wallet.heldAddresses())).includes(address)
+      ) {
+        throw new SignerError("wrong_address");
+      }
       let data: { signature: string; key: string };
       try {
         data = await wallet.signData(address, utf8Hex(nonce));
@@ -182,6 +220,21 @@ export function createSigner(
         throw failure(error, "signIn");
       }
       return { address, signature: data.signature, key: data.key };
+    }),
+
+    disconnect: exclusive(async () => {
+      if (port === undefined) {
+        if (adapter.disconnectNeedsWallet === true) {
+          throw new SignerError("not_connected");
+        }
+        return;
+      }
+      try {
+        await port.disconnect();
+      } catch (error) {
+        throw failure(error, "disconnect");
+      }
+      port = undefined;
     }),
 
     sign: exclusive(async (unsignedTx: string, signOptions?: SignOptions) => {

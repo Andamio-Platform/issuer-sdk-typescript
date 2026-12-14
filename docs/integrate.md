@@ -143,11 +143,18 @@ another user's address.
 1. **Challenge** (`postChallenge`): `signIn.challenge({ domain })` returns a
    nonce that names your site and expires after five minutes. `domain` is
    your site's domain, the sign-in domain set in the Issuer app. The wallet
-   shows the text it signs, domain included, to the user. Keep the nonce in
-   the user's session and send `nonce` to the page.
+   shows the text it signs, domain included, to the user. The text reads
+   `<domain> asks you to sign in. <statement> Nonce: <hex>`; pass
+   `statement` to say what signing in is for, in place of the default "This
+   proves the wallet is yours and moves no funds.". Keep the nonce in the
+   user's session and send `nonce` to the page.
 2. **Sign** (page, `connectWallet` then `signIn`): `signer.connect()`, then
    `signer.signIn(nonce)`. Each may open a window, so each runs from its own
-   click (see [the signers](#the-signers)).
+   click (see [the signers](#the-signers)). `signIn` signs with the wallet's
+   change address; to sign with another address the wallet holds, pass
+   `signIn(nonce, { address })`, and a wallet that does not hold it fails with
+   `wrong_address`. `connect()` returns every address the wallet holds as
+   `addresses`, next to the change `address`.
 3. **Verify** (`postVerify`): remove the nonce from the session first, so each
    nonce is tried once, then `signIn.verify(proof, issued, { network })`. On
    `ok`, give the session a new ID (your framework's session regeneration), so
@@ -174,15 +181,17 @@ An address can hold several Andamio accounts, each named by an alias the user
 picks (1 to 31 ASCII characters).
 `issuer.accounts.getOrCreate({ address, alias })` (`postAccount`) returns:
 
-| Status    | Meaning                                                   | Next                                                                                          |
-| --------- | --------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| `exists`  | The address already has an account. `alias` is its alias. | Use it.                                                                                       |
-| `taken`   | Another address holds that alias.                         | Ask for another alias.                                                                        |
-| `created` | The create was sent. `pending` describes it.              | Poll the status route; use the account once it has landed.                                    |
-| `unknown` | The create may or may not have been sent.                 | Poll the status route. If it stalls, call `getOrCreate` again: it looks the address up first. |
+| Status    | Meaning                                                                                    | Next                                                                                          |
+| --------- | ------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------- |
+| `exists`  | The address already has an account. `alias` is its alias, `accounts` every alias it lists. | Use it; with more than one in `accounts`, let the user choose.                                |
+| `taken`   | Another address holds that alias.                                                          | Ask for another alias.                                                                        |
+| `created` | The create was sent. `pending` describes it.                                               | Poll the status route; use the account once it has landed.                                    |
+| `unknown` | The create may or may not have been sent.                                                  | Poll the status route. If it stalls, call `getOrCreate` again: it looks the address up first. |
 
-`getOrCreate` uses an address's first account: when the address lists one, it
-returns it and creates nothing. A build for an account that has not landed yet
+When the address lists any account, `getOrCreate` creates nothing. `alias` is
+the requested alias if the address lists it, else its first account;
+`accounts` lists them all, in the API's order, so an address with several
+can offer the user the choice. A build for an account that has not landed yet
 fails with 404 `ALIAS_NOT_FOUND`. `issuer.accounts.availability({ alias })`
 checks an alias before you send it.
 
@@ -345,6 +354,12 @@ such as a build happens before the click that signs. A user's first write
 takes three clicks (connect, sign in, sign), each later write one, and a page
 reload one more to connect again. The example calls the browser-wallet signer
 the same way, so one flow serves both.
+
+`disconnect()` signs the wallet out. On the social signer it opens a window
+to end the login session, so run it from a click; the signer must be
+connected first (after a reload, `connect()` then `disconnect()`), and it
+stays connected if the call fails. On the browser-wallet signer it only
+forgets the enabled wallet, which may still list your site as connected.
 
 A failed call throws a `SignerError`; its codes are in the
 [`@andamio/issuer-browser` README](../packages/issuer-browser/README.md).

@@ -5,6 +5,7 @@ export {
   SignerError,
   type Network,
   type Signer,
+  type SignInOptions,
   type SignerErrorCode,
   type SignerOptions,
   type SignOptions,

@@ -56,8 +56,14 @@ export function createSocialSigner(options: SocialSignerOptions): Signer {
         // returns the witness set only.
         signTx: (unsignedTx) =>
           (cardano.signTx as SignTxWithFullFlag)(unsignedTx, true, false),
+        // Opens the window to end the login session; it rejects when the window
+        // is closed or blocked, and the signer then stays connected.
+        disconnect: async () => {
+          await web3.disable();
+        },
       };
     },
+    disconnectNeedsWallet: true,
     classify: classifyUtxosError,
   });
 }

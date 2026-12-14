@@ -152,6 +152,7 @@ describe("addVkeyWitnesses", () => {
 });
 
 const mine = enterpriseAddress("preprod", "aa");
+const other = enterpriseAddress("preprod", "bb");
 
 /** A wallet that holds `mine` on preprod; `overrides` replace its calls. */
 function fakePort(overrides: Partial<WalletPort> = {}): WalletPort {
@@ -161,6 +162,7 @@ function fakePort(overrides: Partial<WalletPort> = {}): WalletPort {
     onNetwork: vi.fn(async (network: Network) => network === "preprod"),
     signData: vi.fn(async () => ({ signature: "84", key: "a4" })),
     signTx: vi.fn(async () => "a0"),
+    disconnect: vi.fn(async () => undefined),
     ...overrides,
   };
 }
@@ -204,7 +206,10 @@ describe("createSigner", () => {
     expect(await codeOf(signer.sign("84"))).toBe("busy");
     release(fakePort());
 
-    await expect(first).resolves.toEqual({ address: mine });
+    await expect(first).resolves.toEqual({
+      address: mine,
+      addresses: [mine],
+    });
     // The signer takes calls again once the open one settles.
     await expect(signer.signIn("n")).resolves.toMatchObject({ address: mine });
   });
@@ -216,7 +221,6 @@ describe("createSigner", () => {
   });
 
   describe("the session address", () => {
-    const other = enterpriseAddress("preprod", "bb");
     const tx = unsignedTx(payTo);
 
     /** A connected signer whose wallet holds `mine` and signs `tx`. */
@@ -264,6 +268,125 @@ describe("createSigner", () => {
 
       await expect(signer.sign(tx)).rejects.toBeInstanceOf(TypeError);
       expect(port.signTx).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("addresses", () => {
+    const third = enterpriseAddress("preprod", "dd");
+
+    it("lists every held address once, in the wallet's order, with the change address included", async () => {
+      const signer = signerOver(async () =>
+        fakePort({
+          heldAddresses: vi.fn(async () => [other, mine, mine, third]),
+        }),
+      );
+
+      await expect(signer.connect()).resolves.toEqual({
+        address: mine,
+        addresses: [other, mine, third],
+      });
+    });
+  });
+
+  describe("signIn with an address", () => {
+    it("signs with the chosen address when the wallet holds it", async () => {
+      const port = fakePort({
+        heldAddresses: vi.fn(async () => [mine, other]),
+      });
+      const signer = signerOver(async () => port);
+      await signer.connect();
+
+      await expect(signer.signIn("n", { address: other })).resolves.toEqual({
+        address: other,
+        signature: "84",
+        key: "a4",
+      });
+      expect(port.signData).toHaveBeenCalledWith(other, "6e");
+    });
+
+    it("throws wrong_address, before any signature, when the wallet does not hold it", async () => {
+      const port = fakePort();
+      const signer = signerOver(async () => port);
+      await signer.connect();
+
+      expect(await codeOf(signer.signIn("n", { address: other }))).toBe(
+        "wrong_address",
+      );
+      expect(port.signData).not.toHaveBeenCalled();
+    });
+
+    it("signs with the change address when none is chosen", async () => {
+      const port = fakePort({
+        heldAddresses: vi.fn(async () => [other, mine]),
+      });
+      const signer = signerOver(async () => port);
+      await signer.connect();
+
+      await signer.signIn("n");
+      expect(port.signData).toHaveBeenCalledWith(mine, "6e");
+    });
+  });
+
+  describe("disconnect", () => {
+    it("signs the wallet out and leaves the signer not connected", async () => {
+      const port = fakePort();
+      const signer = signerOver(async () => port);
+      await signer.connect();
+
+      await expect(signer.disconnect()).resolves.toBeUndefined();
+      expect(port.disconnect).toHaveBeenCalledTimes(1);
+      expect(await codeOf(signer.signIn("n"))).toBe("not_connected");
+      expect(await codeOf(signer.sign("84", { address: mine }))).toBe(
+        "not_connected",
+      );
+    });
+
+    it("stays connected when the wallet fails, and maps the failure", async () => {
+      const port = fakePort({
+        disconnect: vi.fn(async () => {
+          throw new Error("closed");
+        }),
+      });
+      const signer = signerOver(async () => port);
+      await signer.connect();
+
+      expect(await codeOf(signer.disconnect())).toBe("refused");
+      await expect(signer.signIn("n")).resolves.toMatchObject({
+        address: mine,
+      });
+    });
+
+    it("answers a call while it is open with busy", async () => {
+      let release: () => void = () => undefined;
+      const port = fakePort({
+        disconnect: vi.fn(() => new Promise<void>((r) => (release = r))),
+      });
+      const signer = signerOver(async () => port);
+      await signer.connect();
+
+      const first = signer.disconnect();
+      expect(await codeOf(signer.disconnect())).toBe("busy");
+      release();
+      await expect(first).resolves.toBeUndefined();
+    });
+
+    it("throws not_connected when the adapter needs a connection and there is none", async () => {
+      const signer = createSigner(
+        { network: "preprod" },
+        {
+          open: async () => fakePort(),
+          classify: () => "refused",
+          disconnectNeedsWallet: true,
+        },
+      );
+
+      expect(await codeOf(signer.disconnect())).toBe("not_connected");
+    });
+
+    it("resolves when nothing is connected and the adapter has nothing to end", async () => {
+      const signer = signerOver(async () => fakePort());
+
+      await expect(signer.disconnect()).resolves.toBeUndefined();
     });
   });
 
