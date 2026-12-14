@@ -133,6 +133,35 @@ describe("signIn.challenge", () => {
     expect(expires - before).toBeLessThanOrEqual(5 * 60_000 + 1000);
   });
 
+  it("puts a statement in place of the default middle sentence", () => {
+    const challenge = signIn.challenge({
+      domain: DOMAIN,
+      statement: "Sign in to claim your certificate.",
+    });
+    expect(challenge.nonce).toMatch(
+      new RegExp(
+        `^${DOMAIN.replace(/[.]/g, "\\.")} asks you to sign in\\. Sign in to claim your certificate\\. Nonce: [0-9a-f]{64}$`,
+      ),
+    );
+  });
+
+  it.each([
+    { name: "an empty statement", value: "" },
+    { name: "a statement of only spaces", value: "   " },
+    { name: "a statement with a newline", value: "Sign in.\nNonce: 00" },
+    { name: "a statement with a carriage return", value: "Sign\rin." },
+    { name: "a statement with a NUL", value: "Sign\u0000in." },
+    { name: "a statement with a C1 control", value: "Sign\u0085in." },
+    { name: "a non-string statement", value: 42 },
+  ])("throws a TypeError for $name", ({ value }) => {
+    expect(() =>
+      signIn.challenge({
+        domain: DOMAIN,
+        statement: value as unknown as string,
+      }),
+    ).toThrow(TypeError);
+  });
+
   it("issues a different nonce every time", () => {
     expect(signIn.challenge({ domain: DOMAIN }).nonce).not.toBe(
       signIn.challenge({ domain: DOMAIN }).nonce,
@@ -580,6 +609,21 @@ describe("signIn.verify: input types and binding", () => {
       ok: false,
       reason: "nonce_mismatch",
     });
+  });
+
+  it("verifies a nonce issued with a statement", () => {
+    const issued = signIn.challenge({
+      domain: DOMAIN,
+      statement: "Sign in to claim your certificate.",
+    });
+    const signed = prove({
+      signer,
+      header,
+      payload: new TextEncoder().encode(issued.nonce),
+    });
+    expect(signIn.verify(signed, issued, { network: "mainnet" })).toMatchObject(
+      { ok: true },
+    );
   });
 });
 

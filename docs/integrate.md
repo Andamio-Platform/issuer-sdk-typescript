@@ -143,8 +143,11 @@ another user's address.
 1. **Challenge** (`postChallenge`): `signIn.challenge({ domain })` returns a
    nonce that names your site and expires after five minutes. `domain` is
    your site's domain, the sign-in domain set in the Issuer app. The wallet
-   shows the text it signs, domain included, to the user. Keep the nonce in
-   the user's session and send `nonce` to the page.
+   shows the text it signs, domain included, to the user. The text reads
+   `<domain> asks you to sign in. <statement> Nonce: <hex>`; pass
+   `statement` to say what signing in is for, in place of the default "This
+   proves the wallet is yours and moves no funds.". Keep the nonce in the
+   user's session and send `nonce` to the page.
 2. **Sign** (page, `connectWallet` then `signIn`): `signer.connect()`, then
    `signer.signIn(nonce)`. Each may open a window, so each runs from its own
    click (see [the signers](#the-signers)). `signIn` signs with the wallet's

@@ -49,6 +49,7 @@ export type SignInResult =
   { ok: true; address: string } | { ok: false; reason: SignInFailure };
 
 const DEFAULT_TTL_MS = 5 * 60 * 1000;
+const DEFAULT_STATEMENT = "This proves the wallet is yours and moves no funds.";
 const NETWORK_NIBBLE: Record<SignInNetwork, number> = {
   mainnet: 1,
   preprod: 0,
@@ -158,14 +159,33 @@ export const signIn = {
    * `app.example.com`. The text must be non-empty, with no control characters
    * or newlines.
    *
+   * The nonce reads `<domain> asks you to sign in. <statement> Nonce: <hex>`.
+   * `statement` defaults to "This proves the wallet is yours and moves no
+   * funds."; pass your own to tell the user what signing in is for. It has the
+   * same rules as `domain`, and may not be only spaces.
+   *
    * @param options.domain The site the nonce is issued for. Required.
+   * @param options.statement The sentence between the domain and the nonce.
    * @param options.ttlMs How long the nonce is accepted. Defaults to 5 minutes.
    */
-  challenge(options: { domain: string; ttlMs?: number }): SignInChallenge {
-    const { domain } = options;
+  challenge(options: {
+    domain: string;
+    statement?: string;
+    ttlMs?: number;
+  }): SignInChallenge {
+    const { domain, statement = DEFAULT_STATEMENT } = options;
     if (typeof domain !== "string" || domain === "" || hasControl(domain)) {
       throw new TypeError(
         "domain must be a non-empty string with no control characters or newlines",
+      );
+    }
+    if (
+      typeof statement !== "string" ||
+      statement.trim() === "" ||
+      hasControl(statement)
+    ) {
+      throw new TypeError(
+        "statement must be a non-blank string with no control characters or newlines",
       );
     }
     const ttl = options.ttlMs ?? DEFAULT_TTL_MS;
@@ -173,7 +193,7 @@ export const signIn = {
       throw new TypeError("ttlMs must be a positive number");
     }
     return {
-      nonce: `${domain} asks you to sign in. This proves the wallet is yours and moves no funds. Nonce: ${Buffer.from(randomBytes(32)).toString("hex")}`,
+      nonce: `${domain} asks you to sign in. ${statement} Nonce: ${Buffer.from(randomBytes(32)).toString("hex")}`,
       expires_at: new Date(Date.now() + ttl).toISOString(),
     };
   },
