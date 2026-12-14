@@ -160,7 +160,7 @@ export const signIn = {
    * signature for one site does not verify for another: `verify` compares the
    * signed text with the whole nonce. Give the site's own domain, e.g.
    * `app.example.com`. The text must be non-empty, with no control or format
-   * characters, newlines or line separators.
+   * characters, newlines, line separators or unpaired surrogates.
    *
    * The nonce reads `<domain> asks you to sign in. <statement> Nonce: <hex>`.
    * `statement` defaults to "This proves the wallet is yours and moves no
@@ -179,7 +179,7 @@ export const signIn = {
     const { domain, statement = DEFAULT_STATEMENT } = options;
     if (typeof domain !== "string" || domain === "" || hasHidden(domain)) {
       throw new TypeError(
-        "domain must be a non-empty string with no control or format characters, newlines or line separators",
+        "domain must be a non-empty string with no control or format characters, newlines, line separators or unpaired surrogates",
       );
     }
     if (
@@ -188,7 +188,7 @@ export const signIn = {
       hasHidden(statement)
     ) {
       throw new TypeError(
-        "statement must be a non-blank string with no control or format characters, newlines or line separators",
+        "statement must be a non-blank string with no control or format characters, newlines, line separators or unpaired surrogates",
       );
     }
     const ttl = options.ttlMs ?? DEFAULT_TTL_MS;

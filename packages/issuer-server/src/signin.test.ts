@@ -212,6 +212,7 @@ describe("signIn.challenge", () => {
     },
     { name: "a domain with a zero-width space", value: "app\u200b.example" },
     { name: "a domain with a line separator", value: "app\u2028.example" },
+    { name: "a domain with a paragraph separator", value: "app\u2029.example" },
     { name: "a domain with a lone surrogate", value: "app\udc00.example" },
     { name: "a non-string domain", value: 42 },
   ])("throws a TypeError for $name", ({ value }) => {
