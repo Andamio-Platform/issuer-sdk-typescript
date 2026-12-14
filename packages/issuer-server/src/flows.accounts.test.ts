@@ -28,6 +28,7 @@ describe("accounts.getOrCreate", () => {
     ).toEqual({
       status: "exists",
       alias: "bo",
+      accounts: ["ana", "bo"],
     });
     expect(calls).toHaveLength(1);
     expect(calls[0]?.url).toBe(`${API}/addresses/addr_test1q/accounts`);
@@ -40,6 +41,16 @@ describe("accounts.getOrCreate", () => {
     ).toEqual({
       status: "exists",
       alias: "ana",
+      accounts: ["ana", "bo"],
+    });
+  });
+
+  it("returns exists with every listed alias when the address holds one account", async () => {
+    const { issuer } = api({ body: { data: { accounts: ["ana"] } } });
+    expect(await issuer.accounts.getOrCreate(ACCOUNT)).toEqual({
+      status: "exists",
+      alias: "ana",
+      accounts: ["ana"],
     });
   });
 
@@ -61,11 +72,12 @@ describe("accounts.getOrCreate", () => {
     const { issuer, calls } = api(
       { body: { data: { accounts: [] } } },
       { body: { data: { alias: "ana", available: false } } },
-      { body: { data: { accounts: ["ana"] } } },
+      { body: { data: { accounts: ["bo", "ana"] } } },
     );
     expect(await issuer.accounts.getOrCreate(ACCOUNT)).toEqual({
       status: "exists",
       alias: "ana",
+      accounts: ["bo", "ana"],
     });
     expect(calls).toHaveLength(3);
   });
@@ -162,6 +174,7 @@ describe("accounts.getOrCreate", () => {
     expect(await issuer.accounts.getOrCreate(ACCOUNT)).toEqual({
       status: "exists",
       alias: "ana",
+      accounts: ["ana"],
     });
     expect(calls).toHaveLength(4);
   });
@@ -251,7 +264,11 @@ describe("accounts.getOrCreate", () => {
     const first = await issuer.accounts.getOrCreate(ACCOUNT);
     expect(first).toMatchObject({ status: "unknown" });
     const second = await issuer.accounts.getOrCreate(ACCOUNT);
-    expect(second).toEqual({ status: "exists", alias: "ana" });
+    expect(second).toEqual({
+      status: "exists",
+      alias: "ana",
+      accounts: ["ana"],
+    });
     expect(calls).toHaveLength(4);
   });
 });

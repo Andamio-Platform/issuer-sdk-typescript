@@ -159,8 +159,13 @@ export async function postAccount(
   );
   switch (result.status) {
     case "exists":
+      // `accounts` lists every alias the address holds: with more than one,
+      // the page can let the user switch to another.
       session.alias = result.alias;
-      return { status: 200, body: { alias: result.alias } };
+      return {
+        status: 200,
+        body: { alias: result.alias, accounts: result.accounts },
+      };
     case "taken":
       return { status: 409, body: { error: "alias_taken" } };
     case "created":

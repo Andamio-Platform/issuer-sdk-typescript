@@ -34,7 +34,7 @@ export type SubmitResult =
 
 /** An account creation's status. */
 export type AccountResult =
-  | { status: "exists"; alias: string }
+  | { status: "exists"; alias: string; accounts: string[] }
   | { status: "taken" }
   | { status: "created"; pending: AccountPending }
   | { status: "unknown"; pending: AccountPending };
@@ -138,7 +138,10 @@ export interface Flows {
      * first on every call, so a call repeated after `unknown` finds the account
      * if it landed. `taken` is answered only after one more lookup, which
      * finds the alias if the create landed first. `alias` in `exists` is the
-     * requested alias when listed, else the first account the address lists.
+     * requested alias when listed, else the first account the address lists;
+     * `accounts` is every alias the address lists, in the API's order. An
+     * address can hold more than one account: when `accounts` has more than
+     * one entry, let the user choose instead of taking `alias`.
      * A create that may have landed is `unknown`, by the same rule as
      * `submit`: a 503 with an error code and a 502 BAD_GATEWAY (the create
      * failed before anything was submitted) still throw.
@@ -344,16 +347,19 @@ export function flows(transport: Transport): Flows {
         ?.accounts ?? [];
     // `taken` only after one more lookup: a create that landed first lists
     // the alias by now.
-    const takenUnlessListed = async (): Promise<AccountResult> =>
-      (await holdings()).includes(alias)
-        ? { status: "exists", alias }
+    const takenUnlessListed = async (): Promise<AccountResult> => {
+      const accounts = [...(await holdings())];
+      return accounts.includes(alias)
+        ? { status: "exists", alias, accounts }
         : { status: "taken" };
+    };
 
     const listed = await holdings();
     if (listed.length > 0) {
       return {
         status: "exists",
         alias: listed.includes(alias) ? alias : (listed[0] ?? alias),
+        accounts: [...listed],
       };
     }
     const availabilityOp = operations["issuer-v1-check-alias-availability"];

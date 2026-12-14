@@ -181,15 +181,17 @@ An address can hold several Andamio accounts, each named by an alias the user
 picks (1 to 31 ASCII characters).
 `issuer.accounts.getOrCreate({ address, alias })` (`postAccount`) returns:
 
-| Status    | Meaning                                                   | Next                                                                                          |
-| --------- | --------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| `exists`  | The address already has an account. `alias` is its alias. | Use it.                                                                                       |
-| `taken`   | Another address holds that alias.                         | Ask for another alias.                                                                        |
-| `created` | The create was sent. `pending` describes it.              | Poll the status route; use the account once it has landed.                                    |
-| `unknown` | The create may or may not have been sent.                 | Poll the status route. If it stalls, call `getOrCreate` again: it looks the address up first. |
+| Status    | Meaning                                                                                    | Next                                                                                          |
+| --------- | ------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------- |
+| `exists`  | The address already has an account. `alias` is its alias, `accounts` every alias it lists. | Use it; with more than one in `accounts`, let the user choose.                                |
+| `taken`   | Another address holds that alias.                                                          | Ask for another alias.                                                                        |
+| `created` | The create was sent. `pending` describes it.                                               | Poll the status route; use the account once it has landed.                                    |
+| `unknown` | The create may or may not have been sent.                                                  | Poll the status route. If it stalls, call `getOrCreate` again: it looks the address up first. |
 
-`getOrCreate` uses an address's first account: when the address lists one, it
-returns it and creates nothing. A build for an account that has not landed yet
+When the address lists any account, `getOrCreate` creates nothing. `alias` is
+the requested alias if the address lists it, else its first account;
+`accounts` lists them all, in the API's order, so an address with several
+can offer the user the choice. A build for an account that has not landed yet
 fails with 404 `ALIAS_NOT_FOUND`. `issuer.accounts.availability({ alias })`
 checks an alias before you send it.
 
