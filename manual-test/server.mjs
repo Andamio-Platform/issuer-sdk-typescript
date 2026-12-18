@@ -141,6 +141,6 @@ createServer(async (rq, rs) => {
   } catch (e) {
     log({ step: "server-error", error: String(e?.stack ?? e) });
     rs.writeHead(500);
-    rs.end(String(e));
+    rs.end("Server error: see the server log.");
   }
 }).listen(3001, "127.0.0.1", () => console.log("http://localhost:3001"));
