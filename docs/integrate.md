@@ -56,11 +56,12 @@ dashboard's settings. Only an account admin can reveal the key, and it is
 shown once: store it before you reveal it. Social login works only on the
 sign-in domain you set there.
 
-The packages are not yet published to npm; these commands work once they are.
+The packages are in beta, published under the npm tag `next`, so install them
+with `@next`. The API may still change before `1.0.0`.
 
 ```sh
-npm install @andamio/issuer-server   # on the server
-npm install @andamio/issuer-browser  # in the page's bundle
+npm install @andamio/issuer-server@next   # on the server
+npm install @andamio/issuer-browser@next  # in the page's bundle
 ```
 
 Node 24 or later on the server.

@@ -1,6 +1,6 @@
 {
   "name": "@andamio/issuer-browser",
-  "version": "0.0.0",
+  "version": "1.0.0-beta.1",
   "description": "Browser side of the Andamio Issuer SDK: social-login and browser-wallet signers that sign in and sign transactions with the user's own wallet.",
   "license": "Apache-2.0",
   "type": "module",

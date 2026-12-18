@@ -7,7 +7,7 @@ holds your API key, so it runs on your server only; it throws when loaded in a
 browser. Your users sign with [`@andamio/issuer-browser`](https://github.com/Andamio-Platform/issuer-sdk-typescript/tree/main/packages/issuer-browser).
 
 ```sh
-npm install @andamio/issuer-server
+npm install @andamio/issuer-server@next
 ```
 
 Node 24 or later.

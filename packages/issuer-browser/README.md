@@ -7,7 +7,7 @@ transactions with [`@andamio/issuer-server`](https://github.com/Andamio-Platform
 which holds the API key.
 
 ```sh
-npm install @andamio/issuer-browser
+npm install @andamio/issuer-browser@next
 ```
 
 ```ts

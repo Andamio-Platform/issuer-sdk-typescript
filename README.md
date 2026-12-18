@@ -11,7 +11,8 @@ TypeScript SDK for the Andamio Issuer API. Two packages:
 needs its types imports them with `import type`, which leaves no import of the
 package behind.
 
-Status: in development, not yet published.
+Status: beta. Both packages are published under the npm tag `next`, so
+install them with `@next`. The API may still change before `1.0.0`.
 
 **[Integration guide](docs/integrate.md)**: the routes your server adds, sign-in,
 accounts, a transaction from build to landed, errors and versioning.
