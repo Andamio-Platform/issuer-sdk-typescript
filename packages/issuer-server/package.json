@@ -1,6 +1,6 @@
 {
   "name": "@andamio/issuer-server",
-  "version": "0.0.0",
+  "version": "1.0.0-beta.1",
   "description": "Server side of the Andamio Issuer SDK: a typed Issuer API client and the sign-in, account and transaction flows. Holds the API key; never runs in a browser.",
   "license": "Apache-2.0",
   "type": "module",
