@@ -80,7 +80,8 @@ jobs:
       - run: npm run build
       - run: npm run check:pack
       - run: npm run check:browser-smoke
-      - run: npm pack --workspace "$DIR" --pack-destination tarball
+      # npm pack does not create the destination folder.
+      - run: mkdir tarball && npm pack --workspace "$DIR" --pack-destination tarball
         env:
           DIR: ${{ steps.pkg.outputs.dir }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
