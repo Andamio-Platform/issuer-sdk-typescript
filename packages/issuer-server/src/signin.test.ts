@@ -13,6 +13,7 @@ import {
 } from "./signin.js";
 
 const DOMAIN = "app.example.test";
+const DOMAIN_PATTERN = DOMAIN.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const LABEL = `${DOMAIN} asks you to sign in. This proves the wallet is yours and moves no funds. Nonce: `;
 const NONCE = `${LABEL}${"ab".repeat(32)}`;
 const FUTURE = new Date(Date.now() + 60_000).toISOString();
@@ -125,7 +126,7 @@ describe("signIn.challenge", () => {
     const challenge = signIn.challenge({ domain: DOMAIN });
     expect(challenge.nonce).toMatch(
       new RegExp(
-        `^${DOMAIN.replace(/[.]/g, "\\.")} asks you to sign in\\. This proves the wallet is yours and moves no funds\\. Nonce: [0-9a-f]{64}$`,
+        `^${DOMAIN_PATTERN} asks you to sign in\\. This proves the wallet is yours and moves no funds\\. Nonce: [0-9a-f]{64}$`,
       ),
     );
     const expires = Date.parse(challenge.expires_at);
@@ -140,7 +141,7 @@ describe("signIn.challenge", () => {
     });
     expect(challenge.nonce).toMatch(
       new RegExp(
-        `^${DOMAIN.replace(/[.]/g, "\\.")} asks you to sign in\\. Sign in to claim your certificate\\. Nonce: [0-9a-f]{64}$`,
+        `^${DOMAIN_PATTERN} asks you to sign in\\. Sign in to claim your certificate\\. Nonce: [0-9a-f]{64}$`,
       ),
     );
   });
