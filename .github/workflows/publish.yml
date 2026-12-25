@@ -4,12 +4,13 @@
 # a release under `latest`.
 #
 # npm trusted publishing: npm takes the workflow's OIDC token, so there is no
-# npm token anywhere, and the package gets provenance. The `release`
-# environment needs a reviewer to approve the run.
+# npm token anywhere, and the package gets provenance.
 #
-# Two jobs: `build` runs the checks and packs the tarball with no OIDC
-# permission, so no dependency code can mint the publish token; `publish`
-# holds the token and runs nothing but `npm publish` on that tarball.
+# Three jobs: `build` runs the checks and packs the tarball with no OIDC
+# permission, so no dependency code can mint the publish token; `approve`
+# waits for a reviewer (the `release-approval` environment) and runs only for
+# a stable version; `publish` holds the token and runs nothing but
+# `npm publish` on that tarball.
 name: Publish
 
 on:
@@ -90,9 +91,24 @@ jobs:
           path: tarball/*.tgz
           if-no-files-found: error
 
+  approve:
+    name: Approve stable release
+    needs: build
+    if: needs.build.outputs.dist_tag == 'latest'
+    runs-on: ubuntu-latest
+    environment: release-approval
+    permissions: {}
+    steps:
+      - run: echo "Approved"
+
   publish:
     name: Publish
-    needs: build
+    needs: [build, approve]
+    # A pre-release skips `approve`; a stable version needs it to succeed.
+    if: >-
+      !cancelled() && needs.build.result == 'success' &&
+      (needs.approve.result == 'success' ||
+      (needs.build.outputs.dist_tag == 'next' && needs.approve.result == 'skipped'))
     runs-on: ubuntu-latest
     environment: release
     permissions:
@@ -111,6 +127,7 @@ jobs:
         with:
           name: tarball
           path: tarball
-      - run: npm publish tarball/*.tgz --tag "$DIST_TAG"
+      # Without the leading ./, npm reads the path as a GitHub owner/repo.
+      - run: npm publish ./tarball/*.tgz --tag "$DIST_TAG"
         env:
           DIST_TAG: ${{ needs.build.outputs.dist_tag }}
