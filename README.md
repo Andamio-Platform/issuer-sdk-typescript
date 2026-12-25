@@ -43,8 +43,9 @@ in [CONTRIBUTING.md](CONTRIBUTING.md).
 Each package is versioned and released on its own. Bump the version in the
 package's `package.json`, merge, then publish a GitHub release tagged
 `<package>@<version>` (for example `issuer-server@1.2.0`). Mark pre-releases
-(`1.2.0-rc.1`) as pre-release: they publish under the npm tag `next`, releases
-under `latest`.
+(`1.2.0-rc.1`) as pre-release: they publish under the npm tag `next` without an
+approval. A stable release publishes under `latest`, after a second person
+approves the run.
 
 ### First release of a package
 
@@ -53,8 +54,9 @@ the registry, so a placeholder goes first and the real first version goes
 through the workflow like every other, with provenance. For each package,
 once, before its first release:
 
-1. The repository's `release` environment exists, with a required reviewer and
-   the tag rule `issuer-*@*`.
+1. The repository's `release` and `release-approval` environments exist, both
+   with the tag rule `issuer-*@*`, and `release-approval` with a required
+   reviewer who can't be the person releasing.
 2. An npm owner of the `@andamio` scope publishes a placeholder by hand, from
    an empty directory holding only a `package.json` with the package's name and
    version `0.0.0-placeholder.0`:
